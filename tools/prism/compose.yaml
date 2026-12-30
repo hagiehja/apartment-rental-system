@@ -1,0 +1,81 @@
+name: prism-local
+
+x-runtime: &runtime
+  build: .
+  image: prism-workbench:local
+  environment: &environment
+    PRISM_DB: postgresql://prism:${PRISM_PG_PASSWORD:-local_prism_demo}@postgres:5432/prism
+    PRISM_REDIS_URL: redis://redis:6379/0
+    PRISM_TENANT: ${PRISM_TENANT:-local}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: prism
+      POSTGRES_DB: prism
+      POSTGRES_PASSWORD: ${PRISM_PG_PASSWORD:-local_prism_demo}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "prism", "-d", "prism"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    <<: *runtime
+    ports: ["127.0.0.1:${PRISM_PORT:-18765}:8765"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 18
+
+  worker:
+    <<: *runtime
+    command: ["python", "-m", "prism", "worker"]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports: ["127.0.0.1:${PRISM_PROM_PORT:-19090}:9090"]
+    depends_on:
+      app:
+        condition: service_healthy
+
+  test:
+    <<: *runtime
+    profiles: ["test"]
+    environment:
+      <<: *environment
+      PRISM_TEST_DSN: postgresql://prism:${PRISM_PG_PASSWORD:-local_prism_demo}@postgres:5432/prism
+      PRISM_TEST_REDIS: redis://redis:6379/1
+    command: ["python", "-m", "unittest", "discover", "-v"]
+
+volumes:
+  pgdata:
+  redisdata:
+  promdata:

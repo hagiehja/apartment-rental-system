@@ -1,0 +1,122 @@
+[
+  {
+    "id": "ATL-01",
+    "summary": "按路线批量上传签收时间",
+    "files": {
+      "courier/delivered.py": {
+        "after": "import requests as transport\n\ndef mark(base, stops):\n    return [transport.put(base + stop.key, json=stop.times) for stop in stops]\n",
+        "expected": [
+          {"rule": "REL001", "severity": "medium", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "ATL-02",
+    "summary": "解析收货区间的固定标记",
+    "files": {
+      "routing/windows.py": {
+        "after": "BLOCKS = eval(\"[0, 6, 12, 18]\")\n\ndef bucket(hour):\n    return max(block for block in BLOCKS if block <= hour)\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "ATL-03",
+    "summary": "替换调度规则为结构化字段",
+    "files": {
+      "routing/weight.py": {
+        "before": "def weight(payload):\n    return eval(payload[\"rule\"])\n",
+        "after": "def weight(payload):\n    return float(payload[\"weight\"])\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "ATL-04",
+    "summary": "按检查点延迟下一次扫描",
+    "files": {
+      "courier/scan.py": {
+        "after": "from time import sleep as pause\n\nclass Scanner:\n    async def next_stop(self, delay):\n        pause(delay)\n        return await self.queue.get()\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "ATL-05",
+    "summary": "归档旧运单时忽略全部失败",
+    "files": {
+      "archive/upload.py": {
+        "after": "def archive(store, key):\n    try:\n        store.move(key, \"archive\")\n    except:\n        pass\n    return key\n",
+        "expected": [
+          {"rule": "REL003", "severity": "medium", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "ATL-06",
+    "summary": "将回执推送改成不校验证书",
+    "files": {
+      "courier/receipt.py": {
+        "before": "import requests\n\ndef post_receipt(url, receipt):\n    return requests.post(\n        url,\n        json=receipt,\n        timeout=3,\n    )\n",
+        "after": "import requests\n\ndef post_receipt(url, receipt):\n    return requests.post(\n        url,\n        json=receipt,\n        verify=False,\n        timeout=3,\n    )\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 7}
+        ]
+      }
+    }
+  },
+  {
+    "id": "ATL-07",
+    "summary": "获取站点状态并记录同步延迟",
+    "files": {
+      "station/sync.py": {
+        "after": "from requests import head\n\ndef ready():\n    return head(url=\"http://127.0.0.1:9001/status\").ok\n",
+        "expected": []
+      },
+      "station/timers.py": {
+        "after": "import time\n\ndef settle(start):\n    time.sleep(0.1)\n    return time.monotonic() - start\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "ATL-08",
+    "summary": "装载货物时合并路线列表",
+    "files": {
+      "routing/batches.py": {
+        "after": "async def load(\n    manifest,\n    routes=[],\n):\n    routes.extend(await manifest.get_routes())\n    return routes\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 3}
+        ]
+      }
+    }
+  },
+  {
+    "id": "ATL-09",
+    "summary": "缓存站点分区的分配结果",
+    "files": {
+      "station/zones.py": {
+        "after": "def assign(zone, package, index=dict()):\n    index.setdefault(zone, []).append(package)\n    return index[zone]\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "ATL-10",
+    "summary": "执行供应商模板中的计费逻辑",
+    "files": {
+      "billing/templates.py": {
+        "after": "def calculate(template, cargo):\n    context = {\"weight\": cargo.weight}\n    amount = eval(template.expression, context)\n    return round(amount, 2)\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 3}
+        ]
+      }
+    }
+  }
+]

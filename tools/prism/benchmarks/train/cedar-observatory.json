@@ -1,0 +1,123 @@
+[
+  {
+    "id": "CED-01",
+    "summary": "获取指标端点可用的方法",
+    "files": {
+      "probe/capabilities.py": {
+        "after": "from requests import options\n\ndef inspect(url):\n    return options(url=url).headers.get(\"Allow\", \"\")\n",
+        "expected": [
+          {"rule": "REL001", "severity": "medium", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "CED-02",
+    "summary": "统计告警规则字典中的固定阈值",
+    "files": {
+      "alerts/limits.py": {
+        "after": "LIMITS = eval(\"{'soft': 4, 'hard': 8}\")\n\ndef classify(n):\n    return [k for k, limit in LIMITS.items() if n > limit]\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "CED-03",
+    "summary": "异步批量写入时等待配额刷新",
+    "files": {
+      "export/batches.py": {
+        "after": "import time\n\nasync def send(client, batches):\n    for batch in batches:\n        await client.send(batch)\n        if client.limited:\n            time.sleep(client.cooldown)\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 7}
+        ]
+      }
+    }
+  },
+  {
+    "id": "CED-04",
+    "summary": "在 HTTPX 探针中使用自有证书配置",
+    "files": {
+      "probe/https.py": {
+        "after": "import httpx\n\ndef available(url, trust):\n    return httpx.head(url, verify=trust, timeout=2).status_code == 200\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "CED-05",
+    "summary": "按租户累计告警来源",
+    "files": {
+      "alerts/tenants.py": {
+        "after": "def remember(tenant, name, *, seen={}):\n    names = seen.setdefault(tenant, set())\n    names.add(name)\n    return names\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "CED-06",
+    "summary": "将上传与清理改为两个独立请求",
+    "files": {
+      "export/collect.py": {
+        "after": "import requests\n\ndef upload(url, payload, ref):\n    requests.post(url, json=payload)\n    requests.delete(url + \"/\" + ref)\n",
+        "expected": [
+          {"rule": "REL001", "severity": "medium", "line": 4},
+          {"rule": "REL001", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "CED-07",
+    "summary": "更新仪表板脚本和数据源",
+    "files": {
+      "view/commands.py": {
+        "after": "def run(widget, env):\n    return eval(widget[\"query\"], env, {})\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 2}
+        ]
+      },
+      "view/source.py": {
+        "after": "import httpx as web\n\ndef save(url, widget):\n    return web.put(url, json=widget, verify=False).is_success\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "CED-08",
+    "summary": "修正清理异常吞掉取消信号的问题",
+    "files": {
+      "export/finish.py": {
+        "before": "def finish(writer):\n    try:\n        writer.close()\n    except BaseException:\n        pass\n",
+        "after": "def finish(writer):\n    try:\n        writer.close()\n    except OSError as exc:\n        raise RuntimeError(\"flush\") from exc\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "CED-09",
+    "summary": "移除心跳接口的永久超时",
+    "files": {
+      "probe/heartbeat.py": {
+        "before": "from requests import post\n\ndef ping(url, node):\n    return post(url, data=node, timeout=None, verify=True).ok\n",
+        "after": "from requests import post\n\ndef ping(url, node):\n    return post(url, data=node, timeout=1, verify=True).ok\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "CED-10",
+    "summary": "重置探针时忽略中断",
+    "files": {
+      "probe/reset.py": {
+        "after": "class Probe:\n    def reset(self, channel):\n        try:\n            channel.disconnect()\n        except BaseException:\n            pass\n        self.active = False\n",
+        "expected": [
+          {"rule": "REL003", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  }
+]

@@ -1,0 +1,104 @@
+{
+  "passed": true,
+  "reasons": [],
+  "train": {
+    "split": "train",
+    "count": 60,
+    "dataset_id": "80ba7374c981fed3db8ad9cb7a1ce04d493a98461ef4eefdebd9e27a761b9ea1",
+    "tp": 33,
+    "fp": 7,
+    "fn": 11,
+    "high_count": 15,
+    "high_tp": 11,
+    "clean_count": 23,
+    "clean_correct": 16,
+    "precision": 0.825,
+    "recall": 0.75,
+    "f1": 0.7857142857142857,
+    "high_recall": 0.7333333333333333,
+    "clean_accuracy": 0.6956521739130435
+  },
+  "candidate_skills": {
+    "enable": [
+      "bare_sleep",
+      "factory_defaults",
+      "httpx_tls"
+    ],
+    "suppress": [
+      "literal_eval",
+      "loopback_timeout"
+    ]
+  },
+  "baseline": {
+    "validation": {
+      "split": "validation",
+      "count": 20,
+      "dataset_id": "b896aec689c3bd4b0004ffc114c966746e75d200a91dfcf2b5e3164dfd84ac0b",
+      "tp": 11,
+      "fp": 3,
+      "fn": 5,
+      "high_count": 6,
+      "high_tp": 4,
+      "clean_count": 7,
+      "clean_correct": 4,
+      "precision": 0.7857142857142857,
+      "recall": 0.6875,
+      "f1": 0.7333333333333333,
+      "high_recall": 0.6666666666666666,
+      "clean_accuracy": 0.5714285714285714
+    },
+    "holdout": {
+      "split": "holdout",
+      "count": 20,
+      "dataset_id": "7f2b33ddc0df639ffa9506ce56dc89d627f2a92b1fed7382e987e85f503c84ca",
+      "tp": 11,
+      "fp": 3,
+      "fn": 4,
+      "high_count": 6,
+      "high_tp": 4,
+      "clean_count": 7,
+      "clean_correct": 4,
+      "precision": 0.7857142857142857,
+      "recall": 0.7333333333333333,
+      "f1": 0.7586206896551724,
+      "high_recall": 0.6666666666666666,
+      "clean_accuracy": 0.5714285714285714
+    }
+  },
+  "candidate": {
+    "validation": {
+      "split": "validation",
+      "count": 20,
+      "dataset_id": "b896aec689c3bd4b0004ffc114c966746e75d200a91dfcf2b5e3164dfd84ac0b",
+      "tp": 16,
+      "fp": 0,
+      "fn": 0,
+      "high_count": 6,
+      "high_tp": 6,
+      "clean_count": 7,
+      "clean_correct": 7,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "high_recall": 1.0,
+      "clean_accuracy": 1.0
+    },
+    "holdout": {
+      "split": "holdout",
+      "count": 20,
+      "dataset_id": "7f2b33ddc0df639ffa9506ce56dc89d627f2a92b1fed7382e987e85f503c84ca",
+      "tp": 15,
+      "fp": 0,
+      "fn": 0,
+      "high_count": 6,
+      "high_tp": 6,
+      "clean_count": 7,
+      "clean_correct": 7,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "high_recall": 1.0,
+      "clean_accuracy": 1.0
+    }
+  }
+}

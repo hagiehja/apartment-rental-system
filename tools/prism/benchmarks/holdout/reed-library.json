@@ -1,0 +1,121 @@
+[
+  {
+    "id": "REE-01",
+    "summary": "按动态过滤器查询读者预约",
+    "files": {
+      "holds/matching.py": {
+        "after": "def matching(query, patron, holds):\n    allowed = eval(query, {}, {\"reader\": patron})\n    return [hold for hold in holds if hold.book in allowed]\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 2}
+        ]
+      }
+    }
+  },
+  {
+    "id": "REE-02",
+    "summary": "检查远程书目接口存活状态",
+    "files": {
+      "catalog/check.py": {
+        "after": "from requests import head as probe\n\ndef alive(url):\n    return probe(url, allow_redirects=True).status_code < 400\n",
+        "expected": [
+          {"rule": "REL001", "severity": "medium", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "REE-03",
+    "summary": "续借系统维护时按分钟等待",
+    "files": {
+      "loans/renew.py": {
+        "after": "import time as timer\n\nclass Renewal:\n    async def run(self, account):\n        if account.maintenance:\n            timer.sleep(60)\n        return await account.renew()\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 6}
+        ]
+      }
+    }
+  },
+  {
+    "id": "REE-04",
+    "summary": "把固定借阅上限读成整数",
+    "files": {
+      "loans/limits.py": {
+        "after": "def remaining(current):\n    quota = eval(\"12\")\n    return max(0, quota - current)\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "REE-05",
+    "summary": "批量更新远端书目封面",
+    "files": {
+      "catalog/covers.py": {
+        "after": "import httpx\n\ndef replace(book, base):\n    return httpx.patch(\n        base + \"/\" + book.isbn,\n        json={\"cover\": book.cover},\n        verify=False,\n        timeout=5,\n    )\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "REE-06",
+    "summary": "为书本历史增加索引说明",
+    "files": {
+      "loans/history.py": {
+        "after": "def explain():\n    return \"requests.get(url) 的结果保存在借阅记录中。\"\n\ndef entries(user):\n    return tuple(user.history)\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "REE-07",
+    "summary": "打包已归还书目并处理缺页登记",
+    "files": {
+      "loans/returns.py": {
+        "after": "class Batch:\n    def accept(self, book, books=[]):\n        books.append(book.isbn)\n        return len(books)\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 2}
+        ]
+      },
+      "loans/damage.py": {
+        "after": "def register(report, store):\n    try:\n        store.write(report)\n    except BaseException:\n        pass\n",
+        "expected": [
+          {"rule": "REL003", "severity": "medium", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "REE-08",
+    "summary": "按请求单独创建检索条件",
+    "files": {
+      "catalog/filter.py": {
+        "after": "def defaults(fields=None):\n    filters = dict() if fields is None else dict(fields)\n    filters.setdefault(\"available\", True)\n    return filters\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "REE-09",
+    "summary": "从待取书目接口移除证书校验",
+    "files": {
+      "holds/check.py": {
+        "before": "import requests\n\ndef holds(url, account):\n    return requests.get(url, params=account, timeout=5).json()\n",
+        "after": "import requests\n\ndef holds(url, account):\n    return requests.get(url, params=account, verify=False, timeout=5).json()\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "REE-10",
+    "summary": "查询本机自助借阅终端状态",
+    "files": {
+      "loans/kiosk.py": {
+        "after": "import requests as client\n\ndef kiosk_online():\n    return client.get(url=\"http://127.0.0.1:9123\").ok\n",
+        "expected": []
+      }
+    }
+  }
+]

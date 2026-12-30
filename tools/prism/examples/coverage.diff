@@ -1,0 +1,19 @@
+diff --git a/.gitignore b/.gitignore
+--- a/.gitignore
++++ b/.gitignore
+@@ -1 +1,2 @@
+ cache/
++**/cache/
+diff --git a/.env.example b/.env.example
+--- a/.env.example
++++ b/.env.example
+@@ -1 +1 @@
+-WEB_PORT=8080
++WEB_PORT=70000
+diff --git a/tests/test_orders.py b/tests/test_orders.py
+deleted file mode 100644
+--- a/tests/test_orders.py
++++ /dev/null
+@@ -1,2 +0,0 @@
+-def test_rejects_duplicate_order():
+-    assert create_order_twice().count == 1

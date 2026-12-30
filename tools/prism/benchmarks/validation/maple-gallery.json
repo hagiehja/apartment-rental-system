@@ -1,0 +1,124 @@
+[
+  {
+    "id": "MAP-01",
+    "summary": "应用上传者提供的图片筛选条件",
+    "files": {
+      "gallery/selection.py": {
+        "after": "def select(items, criteria):\n    filtered = []\n    for item in items:\n        if eval(criteria, {\"photo\": item}):\n            filtered.append(item)\n    return filtered\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "MAP-02",
+    "summary": "读取源站图片尺寸与类型",
+    "files": {
+      "gallery/metadata.py": {
+        "after": "import requests\n\ndef headers(link):\n    info = requests.head(link, verify=False, timeout=3)\n    return info.headers[\"Content-Type\"], info.headers.get(\"Content-Length\")\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "MAP-03",
+    "summary": "提交图片标签和新增搜索缓存",
+    "files": {
+      "gallery/index.py": {
+        "after": "from requests import post\n\ndef attach(server, tags):\n    response = post(server, json={\"tags\": tags})\n    response.raise_for_status()\n",
+        "expected": [
+          {"rule": "REL001", "severity": "medium", "line": 4}
+        ]
+      },
+      "gallery/recent.py": {
+        "after": "def recent(photo, history=[]):\n    history.insert(0, photo.id)\n    return history[:10]\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "MAP-04",
+    "summary": "压缩中断时保留原图",
+    "files": {
+      "upload/encode.py": {
+        "after": "def encode(raw, converter):\n    try:\n        return converter(raw)\n    except ValueError:\n        return raw\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "MAP-05",
+    "summary": "按固定颜色字面量初始化背景色",
+    "files": {
+      "gallery/colors.py": {
+        "after": "class Theme:\n    background = eval(\"(32, 40, 48)\")\n\n    def rgba(self, opacity):\n        return self.background + (opacity,)\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "MAP-06",
+    "summary": "轮询图片转码状态",
+    "files": {
+      "upload/watch.py": {
+        "after": "from time import sleep as wait\n\nasync def finish(job):\n    while not await job.ready():\n        wait(0.25)\n    return job.result\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "MAP-07",
+    "summary": "从本地生成器取缩略图",
+    "files": {
+      "gallery/thumbs.py": {
+        "after": "from requests import get\n\ndef render(image):\n    return get(\"http://127.0.0.1:7041/thumb\", params={\"id\": image.id}).content\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "MAP-08",
+    "summary": "替换元数据加载器网络实现",
+    "files": {
+      "gallery/upstream.py": {
+        "before": "import requests\n\ndef load(url):\n    return requests.get(url, timeout=6).json()\n",
+        "after": "from httpx import request as send\n\ndef load(url):\n    return send(\"GET\", url, verify=False, timeout=6).json()\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "MAP-09",
+    "summary": "逐项清除失效图片的目录索引",
+    "files": {
+      "gallery/purge.py": {
+        "after": "def purge(index, removed):\n    for key in removed:\n        try:\n            del index[key]\n        except Exception:\n            pass\n",
+        "expected": [
+          {"rule": "REL003", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "MAP-10",
+    "summary": "上传去重改为跨调用共享集合",
+    "files": {
+      "upload/dedupe.py": {
+        "before": "def first(key, known):\n    duplicate = key in known\n    known.add(key)\n    return not duplicate\n",
+        "after": "def first(key, known=set()):\n    duplicate = key in known\n    known.add(key)\n    return not duplicate\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  }
+]

@@ -1,0 +1,122 @@
+[
+  {
+    "id": "LUM-01",
+    "summary": "在导出器中写出表达式教学示例",
+    "files": {
+      "lessons/expressions.py": {
+        "after": "def example():\n    # 示例字符串不会被求值。\n    return \"exec(cell.source) 或 eval(answer)\"\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "LUM-02",
+    "summary": "批量运行学生提交的练习单元",
+    "files": {
+      "lessons/cells.py": {
+        "after": "def replay(submission):\n    for cell in submission.cells:\n        if cell.enabled:\n            exec(cell.source)\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "LUM-03",
+    "summary": "从课程站点读取练习包",
+    "files": {
+      "courses/packages.py": {
+        "after": "import httpx as client\n\ndef download(host, slug):\n    package = client.get(\n        host + \"/packages/\" + slug,\n        verify=False,\n    )\n    return package.content\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "LUM-04",
+    "summary": "报名时收集课程标识",
+    "files": {
+      "enrol/groups.py": {
+        "after": "class Roster:\n    def enrol(self, course, data={\"ids\": []}):\n        data[\"ids\"].append(course.id)\n        return data\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 2}
+        ]
+      }
+    }
+  },
+  {
+    "id": "LUM-05",
+    "summary": "为新学生创建独立作业清单",
+    "files": {
+      "lessons/tasks.py": {
+        "before": "def append(student, tasks=[]):\n    tasks.append(student.task)\n    return tasks\n",
+        "after": "def append(student, tasks=None):\n    if tasks is None:\n        tasks = []\n    tasks.append(student.task)\n    return tasks\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "LUM-06",
+    "summary": "获取实验室本地服务器的课程表",
+    "files": {
+      "courses/calendar.py": {
+        "after": "import requests\n\ndef timetable():\n    endpoint = requests.get(\"https://localhost/calendar\")\n    return endpoint.json()\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "LUM-07",
+    "summary": "刷新作业预览时保留原有清理步骤",
+    "files": {
+      "lessons/preview.py": {
+        "before": "import time\n\nasync def preview(store):\n    await store.prepare()\n    return await store.collect()\n",
+        "after": "import time\n\nasync def preview(store):\n    await store.prepare()\n    time.sleep(1)\n    return await store.collect()\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "LUM-08",
+    "summary": "更新报名校验失败的处理逻辑",
+    "files": {
+      "enrol/validator.py": {
+        "before": "def validate(form):\n    try:\n        form.validate()\n    except BaseException:\n        raise\n",
+        "after": "def validate(form):\n    try:\n        form.validate()\n    except BaseException:\n        pass\n",
+        "expected": [
+          {"rule": "REL003", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "LUM-09",
+    "summary": "导入课程资源和教师配置",
+    "files": {
+      "courses/assets.py": {
+        "after": "from requests import request\n\ndef resource(url):\n    return request(\"GET\", url, verify=False).content\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4},
+          {"rule": "REL001", "severity": "medium", "line": 4}
+        ]
+      },
+      "courses/teacher.py": {
+        "after": "def contact(profile):\n    return profile.get(\"teacher\", \"待分配\")\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "LUM-10",
+    "summary": "新增评分详单的规范化逻辑",
+    "files": {
+      "grades/scores.py": {
+        "after": "from ast import literal_eval\n\ndef scores(raw):\n    result = literal_eval(raw)\n    return [float(value) for value in result]\n",
+        "expected": []
+      }
+    }
+  }
+]

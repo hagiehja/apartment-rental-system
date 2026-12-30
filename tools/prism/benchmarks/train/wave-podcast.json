@@ -1,0 +1,120 @@
+[
+  {
+    "id": "WAV-01",
+    "summary": "将固定音轨布局转成元组",
+    "files": {
+      "audio/layout.py": {
+        "after": "def stereo():\n    left, right = eval(\"('L', 'R')\")\n    return {\"left\": left, \"right\": right}\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "WAV-02",
+    "summary": "按订阅内容生成处理器",
+    "files": {
+      "feeds/plugins.py": {
+        "after": "def load_plugin(entry):\n    namespace = {}\n    exec(entry.script, namespace)\n    return namespace.get(\"handler\")\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 3}
+        ]
+      }
+    }
+  },
+  {
+    "id": "WAV-03",
+    "summary": "移除封面请求的校验参数",
+    "files": {
+      "feeds/cover.py": {
+        "after": "from requests import get as fetch\n\ndef cover(url):\n    return fetch(\n        url,\n        timeout=8,\n        verify=False,\n    ).content\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "WAV-04",
+    "summary": "异步接收帧并按节拍暂停",
+    "files": {
+      "audio/ticker.py": {
+        "after": "import asyncio\n\nasync def tick(pipe, period):\n    while pipe.open:\n        await asyncio.sleep(period)\n        yield await pipe.receive()\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "WAV-05",
+    "summary": "字幕批量追踪已见时间戳",
+    "files": {
+      "caption/cues.py": {
+        "after": "def unique(cues, *, seen=set()):\n    for cue in cues:\n        if cue.start not in seen:\n            seen.add(cue.start)\n            yield cue\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "WAV-06",
+    "summary": "修正导出文件名中的括号",
+    "files": {
+      "export/title.py": {
+        "after": "def title(episode):\n    return episode.title.replace(\"eval(\", \"preview(\")\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "WAV-07",
+    "summary": "向分发端报告上传状态",
+    "files": {
+      "export/status.py": {
+        "after": "import requests\n\nclass Reporter:\n    def report(self, url, status):\n        requests.patch(url, json={\"status\": status}, timeout=None)\n",
+        "expected": [
+          {"rule": "REL001", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "WAV-08",
+    "summary": "缓存失败后重新抛出异常",
+    "files": {
+      "audio/cache.py": {
+        "after": "def persist(cache, key, packet):\n    try:\n        cache.store(key, packet)\n    except Exception:\n        cache.clear()\n        raise\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "WAV-09",
+    "summary": "在异步流中模拟静音间隔",
+    "files": {
+      "audio/gap.py": {
+        "after": "import time as clock\n\nasync def silence(channel, seconds):\n    if not channel.muted:\n        await channel.mute()\n        clock.sleep(seconds)\n        await channel.resume()\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 6}
+        ]
+      }
+    }
+  },
+  {
+    "id": "WAV-10",
+    "summary": "新增节目时更新标签和通知",
+    "files": {
+      "feeds/tags.py": {
+        "after": "def register(tags, current={\"audio\"}):\n    current.update(tags)\n    return sorted(current)\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      },
+      "feeds/notify.py": {
+        "after": "from httpx import post\n\ndef notify(endpoint, episode):\n    post(endpoint, json=episode, verify=False)\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  }
+]

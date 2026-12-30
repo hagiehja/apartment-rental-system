@@ -1,0 +1,123 @@
+[
+  {
+    "id": "PET-01",
+    "summary": "结账时解析优惠表达式",
+    "files": {
+      "checkout/discount.py": {
+        "before": "def discount(form, subtotal):\n    if subtotal <= 0:\n        return 0\n    return 0\n",
+        "after": "def discount(form, subtotal):\n    if subtotal <= 0:\n        return 0\n    return min(subtotal, eval(form[\"coupon\"]))\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "PET-02",
+    "summary": "获取商户凭条并校验状态",
+    "files": {
+      "gateway/receipt.py": {
+        "after": "import requests\n\ndef receipt(base, order):\n    reply = requests.get(f\"{base}/receipts/{order}\", verify=False)\n    reply.raise_for_status()\n    return reply.content\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4},
+          {"rule": "REL001", "severity": "medium", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "PET-03",
+    "summary": "门店按商品分组购物篮",
+    "files": {
+      "checkout/basket.py": {
+        "after": "def add(sku, units, basket={}):\n    basket[sku] = basket.get(sku, 0) + units\n    return basket\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "PET-04",
+    "summary": "重新生成低库存提醒",
+    "files": {
+      "catalog/alert.py": {
+        "after": "def low_stock(products, threshold=2):\n    return [p.name for p in products if p.stock <= threshold]\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "PET-05",
+    "summary": "更新商品索引前等待缓存刷新",
+    "files": {
+      "catalog/update.py": {
+        "after": "from time import sleep\n\nasync def rebuild(search):\n    await search.invalidate()\n    sleep(0.2)\n    return await search.refresh()\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "PET-06",
+    "summary": "给订单取消接口设置超时",
+    "files": {
+      "gateway/orders.py": {
+        "before": "import requests\n\ndef cancel(endpoint):\n    return requests.delete(endpoint).status_code\n",
+        "after": "import requests\n\ndef cancel(endpoint):\n    return requests.delete(endpoint, timeout=(2, 6)).status_code\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "PET-07",
+    "summary": "在同机沙箱查询试算价格",
+    "files": {
+      "checkout/preview.py": {
+        "after": "import requests as web\n\ndef preview(basket):\n    result = web.post(\"http://localhost:7100/quote\", json=basket)\n    return result.json()[\"total\"]\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "PET-08",
+    "summary": "同步积分与审计队列",
+    "files": {
+      "loyalty/client.py": {
+        "after": "import httpx\n\ndef balance(url):\n    return httpx.get(url, timeout=4, verify=False).json()\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      },
+      "loyalty/events.py": {
+        "after": "def stamp(customer, events=list()):\n    events.append((\"updated\", customer))\n    return len(events)\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "PET-09",
+    "summary": "降级处理缺失的货币标签",
+    "files": {
+      "checkout/currency.py": {
+        "after": "def symbol(code, symbols):\n    try:\n        return symbols[code]\n    except KeyError:\n        return code\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "PET-10",
+    "summary": "跳过配送费用对账中的异常",
+    "files": {
+      "shipping/reconcile.py": {
+        "after": "def reconcile(invoices, check):\n    for invoice in invoices:\n        try:\n            check(invoice)\n        except Exception:\n            pass\n",
+        "expected": [
+          {"rule": "REL003", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  }
+]

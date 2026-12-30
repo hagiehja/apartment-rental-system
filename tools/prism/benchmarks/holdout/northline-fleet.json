@@ -1,0 +1,122 @@
+[
+  {
+    "id": "NOR-01",
+    "summary": "按班次汇总乘客数量",
+    "files": {
+      "schedule/riders.py": {
+        "after": "def total(trips, service):\n    return sum(t.count for t in trips if t.service == service)\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "NOR-02",
+    "summary": "为车队同步路线与本地提示",
+    "files": {
+      "schedule/routes.py": {
+        "after": "import requests\n\ndef refresh(endpoint, version):\n    reply = requests.get(endpoint, headers={\"If-Match\": version}, verify=False)\n    return reply.json()[\"routes\"]\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4},
+          {"rule": "REL001", "severity": "medium", "line": 4}
+        ]
+      },
+      "schedule/tips.py": {
+        "after": "def tip(stop, language=\"zh\"):\n    return stop.messages.get(language) or stop.code\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "NOR-03",
+    "summary": "调整排班指令的装载方式",
+    "files": {
+      "schedule/program.py": {
+        "after": "class Schedule:\n    def build(self, raw):\n        commands = raw.decode(\"utf-8\")\n        exec(commands, self.variables)\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "NOR-04",
+    "summary": "将报告用时从同步等待切换为协程等待",
+    "files": {
+      "reports/ready.py": {
+        "before": "import time\n\nasync def poll(job):\n    time.sleep(job.retry_after)\n    return await job.progress()\n",
+        "after": "import asyncio\n\nasync def poll(job):\n    await asyncio.sleep(job.retry_after)\n    return await job.progress()\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "NOR-05",
+    "summary": "在车载系统请求同机播报接口",
+    "files": {
+      "vehicle/audio.py": {
+        "after": "import requests\n\ndef speak(stop):\n    requests.post(\"http://localhost/announce\", data=stop.name)\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "NOR-06",
+    "summary": "重试期间短暂挂起定位回传",
+    "files": {
+      "vehicle/location.py": {
+        "after": "from time import sleep\n\nasync def transmit(sender, point):\n    if not await sender.send(point):\n        sleep(sender.retry_delay)\n        await sender.send(point)\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "NOR-07",
+    "summary": "收集维修工单各状态的车辆",
+    "files": {
+      "service/work.py": {
+        "after": "def assign(vehicle, state, queue={key: [] for key in (\"new\", \"waiting\")}):\n    queue[state].append(vehicle)\n    return len(queue[state])\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "NOR-08",
+    "summary": "将遥测缓冲区接入上游",
+    "files": {
+      "vehicle/metrics.py": {
+        "after": "import httpx as upstream\n\ndef transmit(target, buffer):\n    payload = b\"\".join(buffer)\n    return upstream.post(target, content=payload, verify=False).status_code\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "NOR-09",
+    "summary": "每次轮换保存调度记录",
+    "files": {
+      "schedule/history.py": {
+        "after": "async def rotate(store, *, records=list()):\n    records.append(await store.next())\n    return records[-1]\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "NOR-10",
+    "summary": "清空过期车辆日志并吞掉错误",
+    "files": {
+      "reports/cleanup.py": {
+        "after": "def remove_old(log):\n    if log.expired:\n        try:\n            log.remove()\n        except Exception as error:\n            pass\n",
+        "expected": [
+          {"rule": "REL003", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  }
+]

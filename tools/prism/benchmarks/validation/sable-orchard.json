@@ -1,0 +1,122 @@
+[
+  {
+    "id": "SAB-01",
+    "summary": "采收报告使用仓库中的映射表",
+    "files": {
+      "harvest/report.py": {
+        "after": "def grade(score, limits):\n    return next((name for name, low in limits if score >= low), \"ungraded\")\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "SAB-02",
+    "summary": "更新滴灌设备配置时跳过校验并取消超时",
+    "files": {
+      "valves/configure.py": {
+        "after": "import requests as remote\n\ndef configure(endpoint, mode):\n    return remote.patch(endpoint, json={\"mode\": mode}, timeout=None, verify=False)\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4},
+          {"rule": "REL001", "severity": "medium", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "SAB-03",
+    "summary": "收集各田块的采收量",
+    "files": {
+      "harvest/totals.py": {
+        "after": "def add(field, crates, counts=dict()):\n    counts[field] = counts.get(field, 0) + crates\n    return sum(counts.values())\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "SAB-04",
+    "summary": "在阀门切换时同步暂停",
+    "files": {
+      "valves/sequence.py": {
+        "after": "import time\n\nasync def change(current, target):\n    await current.stop()\n    time.sleep(0.4)\n    await target.start()\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "SAB-05",
+    "summary": "让同步任务按批次暂停",
+    "files": {
+      "harvest/transfer.py": {
+        "after": "from time import sleep\n\ndef upload(batches, sender):\n    for batch in batches:\n        sender(batch)\n        sleep(0.5)\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "SAB-06",
+    "summary": "装载农机上传的自定义报表代码",
+    "files": {
+      "harvest/plugins.py": {
+        "after": "def report(document):\n    script = document.get(\"body\")\n    if script:\n        exec(script, {\"source\": document})\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "SAB-07",
+    "summary": "预测请求改用指定超时与证书",
+    "files": {
+      "forecast/query.py": {
+        "before": "import requests\n\ndef outlook(place, target):\n    return requests.get(target, params={\"q\": place}, verify=False).json()\n",
+        "after": "import requests\n\ndef outlook(place, target):\n    return requests.get(target, params={\"q\": place}, timeout=9, verify=True).json()\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "SAB-08",
+    "summary": "更新采样失败处理及结果推送",
+    "files": {
+      "sensor/read.py": {
+        "after": "def read(sensor):\n    try:\n        return sensor.sample()\n    except:\n        pass\n",
+        "expected": [
+          {"rule": "REL003", "severity": "medium", "line": 4}
+        ]
+      },
+      "sensor/sink.py": {
+        "after": "import httpx\n\ndef ingest(url, reading):\n    response = httpx.post(url, data=reading, verify=False)\n    return response.status_code\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "SAB-09",
+    "summary": "消息推送到本地队列",
+    "files": {
+      "sensor/queue.py": {
+        "after": "import requests\n\ndef push(message):\n    requests.post(url=\"http://localhost:8081\", json=message)\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "SAB-10",
+    "summary": "按日为每个品类维护独立采收列表",
+    "files": {
+      "harvest/groups.py": {
+        "after": "def insert(day, tag, rows=[[] for day_index in range(7)]):\n    rows[day].append(tag)\n    return tuple(rows[day])\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  }
+]

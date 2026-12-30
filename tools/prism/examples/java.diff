@@ -1,0 +1,21 @@
+diff --git a/src/TaskRunner.java b/src/TaskRunner.java
+new file mode 100644
+--- /dev/null
++++ b/src/TaskRunner.java
+@@ -0,0 +1,16 @@
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Path;
++
++final class TaskRunner {
++    void run(Path report) {
++        try {
++            Files.deleteIfExists(report);
++        } catch (IOException failure) { }
++        try {
++            Thread.sleep(250);
++        } catch (InterruptedException cancelled) {
++            return;
++        }
++    }
++}

@@ -1,0 +1,17 @@
+**
+!Dockerfile
+!requirements-services.txt
+!prism/
+!prism/**
+!benchmarks/
+!benchmarks/**
+!examples/
+!examples/**
+!tests/
+!tests/*.py
+**/__pycache__/
+**/*.py[cod]
+**/*.db
+**/*.sqlite*
+**/*.log
+**/test-results/

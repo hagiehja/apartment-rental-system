@@ -1,0 +1,121 @@
+[
+  {
+    "id": "BRI-01",
+    "summary": "按指定站点下载当天的观测数据",
+    "files": {
+      "station/readings.py": {
+        "after": "import requests\n\ndef fetch(station, day):\n    response = requests.get(\n        station.endpoint,\n        params={\"date\": day.isoformat()},\n    )\n    return response.json()\n",
+        "expected": [
+          {"rule": "REL001", "severity": "medium", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "BRI-02",
+    "summary": "更新仪表板中的温度标签",
+    "files": {
+      "dashboard/units.py": {
+        "after": "def render(value, unit=\"℃\"):\n    return f\"{value:.1f} {unit}\"\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "BRI-03",
+    "summary": "累积异常读数并上报监控",
+    "files": {
+      "station/outliers.py": {
+        "after": "def collect(readings, rejected=list()):\n    rejected.extend(r for r in readings if not r.valid)\n    return rejected\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      },
+      "station/publish.py": {
+        "after": "from requests import post as publish\n\ndef alarm(url, rows):\n    if rows:\n        publish(url, json=rows, verify=False, timeout=4)\n",
+        "expected": [
+          {"rule": "SEC002", "severity": "high", "line": 5}
+        ]
+      }
+    }
+  },
+  {
+    "id": "BRI-04",
+    "summary": "增加观测站维护模式开关",
+    "files": {
+      "station/maintenance.py": {
+        "after": "def status(client):\n    return client.get(\"maintenance\", False)\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "BRI-05",
+    "summary": "缓存读取失败后沿用最近数据",
+    "files": {
+      "forecast/cache.py": {
+        "after": "def current(cache, previous):\n    try:\n        return cache.read()\n    except Exception as exc:\n        pass\n    return previous\n",
+        "expected": [
+          {"rule": "REL003", "severity": "medium", "line": 4}
+        ]
+      }
+    }
+  },
+  {
+    "id": "BRI-06",
+    "summary": "分站按计算公式调整降雨量",
+    "files": {
+      "forecast/calc.py": {
+        "after": "def adjust(raw, equation):\n    return [eval(equation, {\"reading\": x}) for x in raw]\n",
+        "expected": [
+          {"rule": "SEC001", "severity": "high", "line": 2}
+        ]
+      }
+    }
+  },
+  {
+    "id": "BRI-07",
+    "summary": "在协程等待下一个观测时间",
+    "files": {
+      "station/poll.py": {
+        "after": "from time import sleep\n\nasync def readings(sensor):\n    while sensor.open:\n        yield await sensor.read()\n        sleep(sensor.interval)\n",
+        "expected": [
+          {"rule": "REL004", "severity": "medium", "line": 6}
+        ]
+      }
+    }
+  },
+  {
+    "id": "BRI-08",
+    "summary": "删除同机观测缓存",
+    "files": {
+      "forecast/invalidate.py": {
+        "after": "import requests\n\ndef reset():\n    result = requests.delete(\"http://127.0.0.1/cache\")\n    result.raise_for_status()\n",
+        "expected": []
+      }
+    }
+  },
+  {
+    "id": "BRI-09",
+    "summary": "对多个站点应用各自的可变默认列表",
+    "files": {
+      "forecast/groups.py": {
+        "after": "def group(reading, slots=[[] for _ in range(24)]):\n    slots[reading.hour].append(reading)\n    return slots[reading.hour]\n",
+        "expected": [
+          {"rule": "REL002", "severity": "medium", "line": 1}
+        ]
+      }
+    }
+  },
+  {
+    "id": "BRI-10",
+    "summary": "保留既有下载逻辑，仅补充雨量单位",
+    "files": {
+      "dashboard/download.py": {
+        "before": "import requests\n\ndef read(url):\n    raw = requests.get(url).json()\n    return raw[\"rain_mm\"]\n",
+        "after": "import requests\n\ndef read(url):\n    raw = requests.get(url).json()\n    return raw[\"rain_mm\"], \"mm\"\n",
+        "expected": []
+      }
+    }
+  }
+]

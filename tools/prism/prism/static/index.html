@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>审查工作台 · Prism 棱镜</title>
+  <link rel="icon" type="image/svg+xml" href="/static/prism.svg">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳至内容</a>
+  <header class="global">
+    <div class="wrap global-inner">
+      <a class="brand" href="#review" aria-label="Prism 棱镜首页">
+        <img src="/static/prism.svg" width="36" height="36" alt="">
+        Prism <span>棱镜</span>
+      </a>
+      <nav aria-label="主导航">
+        <a href="#review"><span data-icon="panel"></span>审查工作台</a>
+        <a href="#github"><span data-icon="repo"></span>GitHub</a>
+        <a href="#history"><span data-icon="history"></span>审查历史</a>
+        <a href="#evolution"><span data-icon="branch"></span>策略演进</a>
+      </nav>
+      <div class="tools">
+        <button id="connection" class="subtle" disabled type="button"></button>
+        <button id="theme" class="icon-button" type="button" aria-label="切换主题"></button>
+        <button type="button" class="primary" data-action="new" disabled><span data-icon="plus"></span>新建审查</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap" id="main" tabindex="-1">
+    <noscript>请启用 JavaScript，再打开 Prism 审查工作台。</noscript>
+    <p role="status">正在加载审查记录…</p>
+  </main>
+  <dialog aria-labelledby="dialog-title"></dialog>
+  <div role="status" aria-live="polite" id="toast" hidden></div>
+</body>
+</html>

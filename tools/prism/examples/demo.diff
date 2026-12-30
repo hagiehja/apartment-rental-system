@@ -1,0 +1,17 @@
+diff --git a/orders/client.py b/orders/client.py
+--- a/orders/client.py
++++ b/orders/client.py
+@@ -1,6 +1,11 @@
+ def send_order(endpoint, order):
+     import requests
+     endpoint = endpoint.rstrip("/") + "/v1/orders"
+     order = order.to_dict()
+-    response = requests.post(endpoint, json=order, timeout=5)
+-    return response.json()
++    try:
++        response = requests.post(endpoint, json=order, verify=False)
++        response.raise_for_status()
++        return response.json()
++    except Exception:
++        pass
++    return None
