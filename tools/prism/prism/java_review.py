@@ -121,14 +121,16 @@ def _read(raw, work):
     for output in raw.decode("ascii").splitlines():
         parts = output.split("\t")
         index = int(parts[0])
-        if len(parts) == 2 and parts[1] in {"OK", "SKIP"}:
+        if len(parts) == 2 and parts[1] in {"OK", "SKIP", "ERROR"}:
             if index != current + 1 or index >= len(work):
                 raise ValueError()
             current = index
             path, block = work[index]
             active = parts[1] == "OK"
             added = set(block["added"])
-            if not active:
+            if parts[1] == "ERROR":
+                warnings.append("{}:{} Java 解析器异常，已跳过这一片段，请人工核对。".format(path, block["start"]))
+            elif not active:
                 warnings.append("{}:{} Java 片段无法完整解析，请补充上下文后复核。".format(path, block["start"]))
             continue
         if not active or index != current or len(parts) != 5 or parts[1] not in RULES:

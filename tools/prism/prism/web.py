@@ -174,18 +174,26 @@ class Handler(BaseHTTPRequestHandler):
             action = path[len("/api/github/"):]
             selection = {"revision", "kind", "id"}
             fields = {"bind": {"repo"}, "sync": {"revision"}, "unbind": {"revision"},
-                      "review": selection, "files": selection}
+                      "branches": {"revision"}, "review": selection, "files": selection}
             if action not in fields:
                 raise RequestError(404, "未找到此操作。")
             files = None
             if action == "review" and "files" in body:
                 files = body.pop("files")
                 validate_selection(files)
+            if action == "sync" and "branch" in body:
+                branch = body["branch"]
+                if (not isinstance(branch, str) or not 1 <= len(branch) <= 255
+                        or not branch.isprintable() or any(c.isspace() for c in branch)):
+                    raise ValueError("请选择有效的提交分支。")
+                fields["sync"].add("branch")
             if set(body) != fields[action] or not all(isinstance(v, str) and v for v in body.values()):
                 raise ValueError("GitHub 操作参数无效。")
             if action == "files":
                 listing = app.github.files(body["revision"], body["kind"], body["id"])
                 return self._send(200, {"files": listing})
+            if action == "branches":
+                return self._send(200, {"branches": app.github.branches(body["revision"])})
             if action == "review":
                 task = app.review_github(body["revision"], body["kind"], body["id"], files)
                 return self._send(201, task)

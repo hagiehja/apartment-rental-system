@@ -82,6 +82,8 @@ class JavaHelperTests(unittest.TestCase):
             cases.append(("try {} catch (InterruptedException e) {" + body + "}", []))
 
         data = b"".join(base64.b64encode(code.encode()) + b"\n" for code, _ in cases)
+        # A bad record must not prevent the following fragment from being checked.
+        data += b"!invalid-transport!\n" + base64.b64encode(b"int value = 1;") + b"\n"
         result = subprocess.run([java, "-Xmx128m", "-Dfile.encoding=UTF-8", "--source", "11", str(HELPER)],
                                 input=data, capture_output=True, timeout=15, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -90,4 +92,5 @@ class JavaHelperTests(unittest.TestCase):
         for index, (_, findings) in enumerate(cases):
             expected.append(str(index) + ("\tSKIP" if findings is None else "\tOK"))
             expected.extend(str(index) + "\t" + hit for hit in findings or [])
+        expected.extend([str(len(cases)) + "\tERROR", str(len(cases) + 1) + "\tOK"])
         self.assertEqual(result.stdout.decode("ascii").splitlines(), expected)

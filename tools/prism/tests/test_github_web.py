@@ -7,6 +7,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
+from prism.database import Conflict
 from prism.github import ImportedDiff
 from prism.service import Service, demo
 from prism.store import Store
@@ -20,13 +21,19 @@ class OfflineGitHub:
         self.snapshots = []
         self.diffs = []
 
-    def snapshot(self, repo):
+    def branches(self, repo):
+        return {"main": self.commit, "work/topic": "c" * 40}
+
+    def snapshot(self, repo, branch=None):
         self.snapshots.append(repo)
         pull = dict(id="17", sha=self.head, base_sha=self.commit, title="调整订单处理",
                     author="alice", date="2026-01-03T12:00:00Z")
-        commit = dict(id=self.commit, sha=self.commit, title="增加页面脚本",
+        if branch and branch not in self.branches(repo):
+            raise Conflict("目标分支不存在")
+        head = self.branches(repo)[branch or "main"]
+        commit = dict(id=head, sha=head, title="增加页面脚本",
                       author="bob", date="2026-01-02T12:00:00Z")
-        return dict(repo=repo, repo_id="123", branch="main", language="Python",
+        return dict(repo=repo, repo_id="123", branch="main", commit_branch=branch or "main", language="Python",
                     pulls=[pull], commits=[commit])
 
     def files(self, repo, kind, item):
@@ -162,6 +169,34 @@ class GitHubWebTests(unittest.TestCase):
             self.assertEqual(current["commits"][0]["run_id"], task["id"])
             self.assertFalse(current["pulls"][0]["run_id"])
             self.assertEqual(self.github.diffs, [("org/name", "commit", sha, sha)])
+
+    def test_list_and_switch_commit_branch_without_replacing_default_or_history(self):
+        with self.workbench():
+            binding = self.bind()
+            main_run = self.review(binding, "commit", self.github.commit)
+            old = {"revision": binding["revision"]}
+            choices = self.request("/api/github/branches", old)
+            self.assertEqual(choices["branches"], ["main", "work/topic"])
+            self.request("/api/github/branches", dict(old, repo="wrong/repo"), 400)
+            self.request("/api/github/sync", dict(old, branch=[]), 400)
+            self.request("/api/github/sync", dict(old, branch="gone"), 409)
+            self.assertEqual(self.request("/api/github")["binding"]["revision"], binding["revision"])
+            topic = self.request("/api/github/sync", dict(old, branch="work/topic"))["binding"]
+            self.assertEqual((topic["branch"], topic["commit_branch"]), ("main", "work/topic"))
+            self.assertIsNone(topic["commits"][0]["run_id"])
+            self.request("/api/github/branches", old, 409)
+            self.request("/api/github/review", dict(old, kind="commit", id=self.github.commit), 409)
+            topic_run = self.review(topic, "commit", "c"*40)
+            self.assertEqual(topic_run["source"]["branch"], "work/topic")
+            self.assertEqual(topic_run["source"]["sha"], "c"*40)
+            refreshed = self.request("/api/github/sync", {"revision": topic["revision"]})["binding"]
+            self.assertEqual(refreshed["commit_branch"], "work/topic")
+            self.assertEqual(refreshed["commits"][0]["run_id"], topic_run["id"])
+        with self.workbench():
+            self.assertEqual(self.request("/api/github")["binding"], refreshed)
+            restored = self.request("/api/github/sync", {"revision":refreshed["revision"], "branch":"main"})["binding"]
+            self.assertEqual(restored["commits"][0]["run_id"], main_run["id"])
+            self.assertEqual(self.request("/api/runs/" + topic_run["id"]), topic_run)
 
     def test_rejects_forged_source_and_selections_outside_bound_snapshot(self):
         with self.workbench():

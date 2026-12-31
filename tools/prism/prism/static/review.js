@@ -21,7 +21,7 @@ function notices(run) {
   return `${run.error||resume||pending ? `<div class="notice ${pending?'':'warn'}" role="status">
     ${icon(pending?'loader':'medium')}<span>${esc(run.error||(pending?'正在等待审查完成，页面将自动更新。':'审查未完成，尚无最终结论。'))}</span>
     ${resume?'<button data-action="resume">恢复审查</button>':''}</div>` : ''}
-    ${run.warnings?.length ? `<details class="notice warn" open><summary>${icon('medium')}审查范围提醒 · ${run.warnings.length} 项</summary>
+    ${run.warnings?.length ? `<details class="notice warn" ${run.warnings.length<=3?'open':''}><summary>${icon('medium')}审查范围提醒 · ${run.warnings.length} 项${icon('down',15)}</summary>
     <ul>${run.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></details>`:''}`;
 }
 export function reviewPage(state) {
@@ -86,12 +86,19 @@ function coveragePanel(run) {
     <summary>${icon('right',15)}<strong>检查范围</strong>
       ${Object.entries(statuses).map(([key,label])=>`<span class="${statusColor[key]}">${label} ${items.filter(item=>item.status===key).length}</span>`).join('')}
     </summary>
-    <ul>${items.map(item=>`<li>
+    ${items.length>6?`<div class="coverage-filter">
+      <div class="search">${icon('search')}<input type="search" aria-label="筛选检查路径" placeholder="按文件路径筛选"></div>
+      <select aria-label="覆盖状态"><option value="">全部状态</option>
+        ${Object.entries(statuses).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}
+      </select>
+      <output aria-live="polite">${items.length} / ${items.length} 个文件</output>
+    </div>`:''}
+    <ul>${items.map(item=>`<li data-status="${esc(item.status)}">
       <div><span class="badge ${statusColor[item.status]||'low'}">${esc(pick(statuses,item.status))}</span>
         <small>${esc(pick(changeNames,item.change))}</small>${fileLink(item.path)}</div>
       <div>${item.checks?.length?`<strong>${esc(item.checks.join(' · '))}</strong>`:''}
         ${item.details.map(detail=>`<p>${esc(detail)}</p>`).join('')}</div>
-    </li>`).join('')}</ul>
+    </li>`).join('')}</ul><p class="coverage-empty" hidden>没有匹配的文件</p>
   </details>`;
 }
 

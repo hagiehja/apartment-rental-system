@@ -132,7 +132,7 @@ async function route() {
 }
 window.addEventListener('hashchange',route);
 
-function showGithub(binding,kind=binding?.pulls.length?'pull':'commit') {
+function showGithub(binding,kind=binding?.pulls.length && (!binding.commit_branch || binding.commit_branch===binding.branch)?'pull':'commit') {
   info.github=binding;
   main.innerHTML=githubPage(binding,kind,info);
   const form=$('#github-bind');
@@ -152,6 +152,38 @@ function githubError(message) {
   error.textContent=message;
   error.hidden=!message;
   if(message) error.scrollIntoView({block:'nearest'});
+}
+function showGithubBranches() {
+  const ticket=serial,{revision,repo,branch,commit_branch}=info.github;
+  const current=commit_branch||branch;
+  modal('切换分支',`<p>${esc(repo)}</p>
+    <input type="hidden" name="revision" value="${esc(revision)}">
+    <div id="branch-options"></div>
+    <small>只切换最近提交的来源。不会切换本地 Git 分支，也不会修改远端仓库。</small>`,
+    'github-branches','载入提交');
+  const form=$('form',dialog),options=$('#branch-options',form),submit=$('[type=submit]',form);
+  const active=()=>ticket===serial && dialog.open && form.isConnected;
+  async function loadBranches() {
+    formError('');
+    submit.disabled=true;
+    options.innerHTML=waiting('正在读取仓库分支…');
+    try {
+      const {branches}=await api('github/branches',{revision});
+      if(!active()) return;
+      options.innerHTML=`<label>提交分支<select name="branch" required>
+        ${branches.map(name=>`<option value="${esc(name)}" ${name===current?'selected':''}>${esc(name)}${name===branch?'（默认）':''}</option>`).join('')}
+        </select></label>${branches.length>=100?'<small>仅列出默认分支及前 100 个分支。</small>':''}`;
+      submit.disabled=!branches.length;
+      $('select',options).focus();
+    } catch(error) {
+      if(!active()) return;
+      formError(error.message);
+      options.innerHTML=`<button type="button">${icon('refresh')}重试</button>`;
+      $('button',options).onclick=loadBranches;
+      $('button',options).focus();
+    }
+  }
+  loadBranches();
 }
 function showGithubFiles(id,button) {
   const ticket=serial,kind=button.dataset.kind;
@@ -332,6 +364,15 @@ function importPayload(fields) {
   return data;
 }
 async function submitForm(key,fields,ticket) {
+  if(key==='github-branches') {
+    const {binding}=await postGithub('sync',{revision:fields.get('revision'),branch:fields.get('branch')});
+    if(ticket!==serial) return;
+    dialog.close();
+    showGithub(binding,'commit');
+    $('[data-action="github-branches"]').focus({preventScroll:true});
+    notify('已载入所选分支的最近提交');
+    return;
+  }
   if(key==='github-unbind') {
     const result=await postGithub('unbind',{revision:info.github.revision});
     if(ticket!==serial) return;
@@ -414,6 +455,20 @@ function showPolicyDialog(action) {
 }
 const actions = {};
 
+main.addEventListener('input',event=>{
+  const filter=event.target.closest('.coverage-filter');
+  if(!filter) return;
+  const panel=filter.closest('.coverage'),list=$('ul',panel);
+  const query=$('input',filter).value.trim().toLowerCase(),status=$('select',filter).value;
+  let visible=0;
+  for(const row of list.children) {
+    row.hidden=Boolean(status && row.dataset.status!==status) || !$('code',row).textContent.toLowerCase().includes(query);
+    if(!row.hidden) visible++;
+  }
+  $('output',filter).textContent=`${visible} / ${list.childElementCount} 个文件`;
+  $('.coverage-empty',panel).hidden=visible>0;
+  list.scrollTop=0;
+});
 function drawWorkspace() {
   const active=document.activeElement;
   const list=$('.scroll-list');
@@ -522,6 +577,7 @@ Object.assign(actions,{
     $('.tabs [aria-pressed=true]').focus({preventScroll:true});
   },
   'github-sync':(_,button)=>githubAction('sync',button,{revision:info.github.revision}),
+  'github-branches':showGithubBranches,
   'github-files':showGithubFiles,
   'github-review':(id,button)=>githubAction('review',button,{revision:info.github.revision,kind:button.dataset.kind,id}),
   'github-unbind':()=>modal('解绑仓库',`<p>确认解绑 ${esc(info.github.repo)}？本地审查历史会保留，GitHub 仓库不受影响。</p>`,'github-unbind','确认解绑'),

@@ -44,6 +44,7 @@ async function fixture(t,{binding=cached,intercept,files=choices,state}={}) {
       posts.push([action,data]);
       if(intercept && await intercept(action,route,send)) return;
       if(action==='files') return send({files});
+      if(action==='branches') return send({branches:['main','feature/new-ui']});
       if(action==='bind') binding=cached;
       else if(action==='sync') binding={...cached,revision:'second',pulls:[]};
       else if(action==='unbind') binding=null;
@@ -53,6 +54,7 @@ async function fixture(t,{binding=cached,intercept,files=choices,state}={}) {
         runs.unshift(run);
         return send(run);
       } else errors.push(p);
+      if(action==='sync' && data.branch) binding={...binding,commit_branch:data.branch};
       return send({binding});
     }
     errors.push(p);
@@ -65,6 +67,52 @@ async function fixture(t,{binding=cached,intercept,files=choices,state}={}) {
   await link('GitHub').press('Enter');
   return {page,posts,link,button,text};
 }
+
+test('切换分支按需读取，保留默认分支标签并显示选中的提交来源',async t=>{
+  const {page,posts,button,text}=await fixture(t);
+  await text(pull.title);
+  assert.deepEqual(posts,[]);
+  await button('切换分支').click();
+  const choice=page.getByRole('combobox',{name:'提交分支'});
+  await choice.selectOption('feature/new-ui');
+  await button('载入提交').click();
+  await text(commit.title);
+  await text(/默认分支.*main/);
+  await text(/提交分支.*feature\/new-ui/);
+  assert.deepEqual(posts,[['branches',{revision:'first'}],['sync',{revision:'first',branch:'feature/new-ui'}]]);
+  await button('切换分支').click();
+  await choice.getByRole('option',{name:'feature/new-ui'}).waitFor({state:'attached'});
+  assert.equal(await choice.inputValue(),'feature/new-ui');
+  await choice.selectOption('main');
+  await button('载入提交').click();
+  await text(/提交分支.*main/);
+  assert.deepEqual(posts.at(-1),['sync',{revision:'second',branch:'main'}]);
+});
+
+test('分支读取失败可重试，切换失败保留原列表且长分支名不会撑开小屏幕',async t=>{
+  const feature='feature/'+'z'.repeat(115);
+  let retry=true;
+  const {page,posts,button,text}=await fixture(t,{binding:{...cached,commit_branch:feature,pulls:[]},
+    intercept:async(action,_,send)=>{
+      if(action==='branches' && retry){retry=false;await send({error:'分支读取失败'},502);return true;}
+      if(action==='branches'){await send({branches:['main',feature,'safe/<img>']});return true;}
+      if(action==='sync'){await send({error:'分支已变化'},409);return true;}
+  }});
+  await page.setViewportSize({width:320,height:844});
+  await text(commit.title);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+  await button('切换分支').click();
+  await page.getByText('分支读取失败').waitFor();
+  assert.equal(await button('载入提交').isDisabled(),true);
+  await button('重试').click();
+  await page.getByRole('combobox',{name:'提交分支'}).selectOption('main');
+  assert.equal(await page.locator('dialog img').count(),0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+  await button('载入提交').click();
+  await page.getByText('分支已变化').waitFor();
+  await button('取消').click();await text(commit.title);
+  assert.equal(posts.length,3);
+});
 
 test('GitHub 列表读取已绑定报告的发现数、覆盖文件数和复核状态',async t=>{
   const summary={status:'completed',verdict:'review',counts:{high:0,medium:0,low:1},file_count:2,total_files:18};

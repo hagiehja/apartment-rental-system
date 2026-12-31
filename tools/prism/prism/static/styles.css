@@ -120,7 +120,8 @@ details.notice {display:block}
 summary {display:flex;align-items:center;gap:6px;list-style:none}
 summary::-webkit-details-marker {display:none}
 details[open]>summary>svg:first-child:not(:only-child),.version[open] summary>svg,details[open]>summary:has(+.field-row)>svg {transform:rotate(90deg)}
-.notice ul {padding:0 0 0 24px;margin:8px 0 0}
+.notice ul {padding:0 0 0 24px;margin:8px 0 0;max-height:32vh;overflow:auto}
+.notice[open] summary svg:last-child {transform:rotate(180deg)}
 #workspace,.sheet {
   background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shade);
 }
@@ -136,6 +137,12 @@ details[open]>summary>svg:first-child:not(:only-child),.version[open] summary>sv
 .empty~.coverage {border-top:1px solid var(--line)}
 .empty:has(~.coverage) {padding:30px 20px;gap:9px}
 .coverage ul {list-style:none;margin:0;padding:0;max-height:50vh;overflow:auto}
+.coverage-filter {display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--faint)}
+.coverage-filter .search {flex:1 1 185px;min-width:0}
+.coverage-filter .search input {width:100%}
+.coverage-filter select {width:auto}
+.coverage-filter output,.coverage-empty {color:var(--muted);font-variant-numeric:tabular-nums}
+.coverage-empty {text-align:center;padding:22px 16px}
 .coverage li {display:grid;grid-template-columns:minmax(0,36%) minmax(0,1fr);gap:9px 20px;align-items:baseline;padding:13px 20px;border-top:1px solid var(--faint)}
 .coverage li>div:first-child {display:flex;align-items:baseline;gap:8px}
 .coverage li small {flex:none}
@@ -247,6 +254,17 @@ pre .anchor {box-shadow:0 0 0 2px var(--accent)}
 main .form-error {padding:10px 14px;border-radius:8px;margin:14px 0}
 .github-top .repo span {color:var(--accent);font-size:13px;font-weight:550}
 .github-top h1 {margin:6px 0 9px;letter-spacing:-.025em}
+.github-branch,.commit-branch {display:flex;align-items:center;gap:8px;min-width:0}
+.github-branch {gap:16px;margin-bottom:6px;font-size:13px}
+.github-branch button {flex:none;min-height:32px;padding:6px 10px}
+.commit-branch {font-size:13px;color:var(--muted);white-space:nowrap;max-width:100%}
+.commit-branch code {min-width:0;max-width:clamp(120px,26vw,360px);color:var(--ink);text-overflow:ellipsis;overflow:hidden}
+#branch-options {min-width:0}
+@media (max-width:725px) {
+  .tab-bar:has(.github-branch) {align-items:stretch;flex-direction:column-reverse}
+  .github-branch {justify-content:space-between;gap:8px;margin:0}
+  .github-branch code {max-width:45vw}
+}
 .github-link {display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-weight:550}
 .github-link:hover {text-decoration:underline;text-underline-offset:3px}
 .github-list>p {padding:12px 22px;color:var(--muted);font-size:13px;background:var(--quiet);border-radius:var(--radius) var(--radius) 0 0}

@@ -224,3 +224,24 @@ test('Git 二进制文件与普通差异混合时按解码后的路径定位删�
   await button(/logo.png/).click();
   assert.doesNotMatch(await workspace.locator('pre').innerText(),/cache\//);
 });
+
+test('大批量文件的提醒默认折叠，检查范围可按路径和覆盖状态交叉筛选',async t=>{
+  const coverage=[checked,partial,skipped,...Array.from({length:41},(_,i)=>({...partial,path:'assets/img'+i+'.css'}))];
+  const warnings=coverage.map(x=>x.path+' 需核对');
+  const {page}=await fixture(t,{roles:['reliability'],coverage,warnings});
+  const panel=page.locator('.coverage');
+  assert.equal(await page.locator('details.notice[open]').count(),0);
+  await page.locator('details.notice summary').click();
+  assert.equal(await page.locator('details.notice li').count(),44);
+  await page.locator('details.notice summary').click();
+  await panel.getByRole('searchbox',{name:'筛选检查路径'}).fill('IMG4');
+  assert.equal(await panel.locator('li:visible').count(),2);
+  await panel.getByRole('combobox',{name:'覆盖状态'}).selectOption('skipped');
+  assert.equal(await panel.locator('li:visible').count(),0);
+  await panel.getByText('没有匹配的文件').waitFor();
+  await panel.getByRole('searchbox').fill('');
+  assert.equal(await panel.locator('li:visible').count(),1);
+  assert.match(await panel.locator('li:visible').innerText(),/logo\.png/);
+  await page.setViewportSize({width:320,height:820});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+});

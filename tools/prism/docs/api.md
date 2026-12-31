@@ -4,20 +4,23 @@
 
 ## 公开 GitHub 仓库
 
-浏览器只访问同源服务，仓库地址由后端校验。外部访问仅限匿名 HTTPS GET 到 GitHub REST API。每个租户保存一个仓库快照。只有绑定、同步、请求文件列表和导入审查需要联网。所有写入都在本地数据库完成。
+浏览器只访问同源服务，仓库地址由后端校验。外部访问仅限匿名 HTTPS GET 到 GitHub REST API。每个租户保存一个仓库快照。只有绑定、同步、请求分支或文件列表和导入审查需要联网。所有写入都在本地数据库完成。
 
 | 方法及路径 | 输入和结果 |
 | --- | --- |
 | `GET /api/github` | 返回 `{"binding":null}` 或当前仓库快照，读取缓存不联网 |
 | `POST /api/github/bind` | `{"repo":"owner/repo"}`，也接受 GitHub 仓库主页，返回快照 |
-| `POST /api/github/sync` | 提交当前 `revision` 更新列表，失败保留旧快照 |
+| `POST /api/github/branches` | 提交当前 `revision`，返回 `{"branches":["main","feature/orders"]}`。不修改快照 |
+| `POST /api/github/sync` | 提交当前 `revision`，可选 `branch` 指定最近提交的来源分支。成功后返回新快照，失败保留旧快照 |
 | `POST /api/github/files` | 输入 `revision`、`kind`、`id`，返回 `files`，各项含 `path`、`bytes`、`hunks`、`binary` |
 | `POST /api/github/review` | 同上，可加非空 `files` 字符串数组选取部分路径，201 返回任务详情 |
 | `POST /api/github/unbind` | 提交当前 `revision`，返回 `{"binding":null}`。解绑保留已有审查 |
 
 快照含 `repo`、`repo_id`、`branch`、`language`、`pulls_enabled`、`revision`、`synced_at`、`pulls`、`commits`。两个列表各最多 20 条。选择项的 `kind` 取 `pull` 或 `commit`，`id` 取对应列表原值，分别是 PR 编号字符串或完整 SHA。各项含 `sha`、`title`、`author`、`date` 和最近一次未归档审查的 `run_id` 或 null。PR 还记录 `base_sha`。若最近一次审查已归档，列表不再显示该结果。
 
-同步后请使用新版本。过期选择、已变更的 PR 或仓库返回 409。无权限或目标不存在时返回 404，限流返回 429，连接或响应异常返回 502。导入结果的 `source` 记录 GitHub 来源和原始文件数。PR 额外记录基准 SHA，发生文本转码时附带 `converted` 路径列表。手工输入不接受来源字段。任务详情会明确列出部分审查范围。
+快照中的 `branch` 是仓库默认分支，`commit_branch` 是最近提交列表对应的分支。旧快照缺少后者时使用默认分支。选择器读取[分支列表](https://docs.github.com/en/rest/branches/branches#list-branches)前 100 个结果，并保留默认分支。选择非默认分支时，服务核对远端返回的名字和提交编号，再按该编号读取[提交列表](https://docs.github.com/en/rest/commits/commits#list-commits)。普通同步保留所选非默认分支。手动指定的名字失效时不会改选其他分支。
+
+同步后请使用新版本。过期选择、已变更的 PR 或仓库、不可用的分支返回 409。无权限或目标不存在时返回 404，限流返回 429，连接或响应异常返回 502。导入结果的 `source` 记录 GitHub 来源和原始文件数。提交额外记录 `source.branch`，同一仓库中同一 SHA 可跨分支查看已有结果。PR 额外记录基准 SHA，发生文本转码时附带 `converted` 路径列表。手工输入不接受来源字段。任务详情会明确列出部分审查范围。
 
 ## 审查
 

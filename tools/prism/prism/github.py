@@ -217,7 +217,23 @@ class GitHubClient:
         except (ValueError, RecursionError) as exc:
             raise GitHubError() from exc
 
-    def snapshot(self, repo):
+    def branches(self, repo):
+        rows = self._get(repo, "/branches?per_page=100", empty_repo=True)
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise GitHubError()
+        heads = {}
+        try:
+            for row in rows:
+                name = row["name"]
+                if (not isinstance(name, str) or not 1 <= len(name) <= 255 or not name.isprintable()
+                        or any(c.isspace() for c in name) or name in heads):
+                    raise GitHubError()
+                heads[name] = _sha(row["commit"]["sha"])
+        except (TypeError, KeyError) as exc:
+            raise GitHubError() from exc
+        return heads
+
+    def snapshot(self, repo, branch=None):
         requested = repository(repo)
         meta = self._get(requested)
         try:
@@ -225,9 +241,16 @@ class GitHubClient:
             if (canonical.lower() != requested.lower() or meta["private"] is not False
                     or type(meta["id"]) is not int or meta["id"] <= 0):
                 raise GitHubError()
-            branch = _text(meta["default_branch"], 255)
-            if not branch:
+            default = _text(meta["default_branch"], 255)
+            if not default:
                 raise GitHubError()
+            selected = branch or default
+            head = None
+            if selected != default:
+                # Only send a verified commit ID to /commits. Branch names remain labels.
+                head = self.branches(canonical).get(selected)
+                if not head:
+                    raise Conflict("该分支已删除或不在当前列表中，请切换其他分支。")
             pulls_enabled = meta.get("has_pull_requests", True)
             if not isinstance(pulls_enabled, bool):
                 raise GitHubError()
@@ -235,10 +258,13 @@ class GitHubClient:
             pull_path = "/pulls?state=open&sort=updated&direction=desc&per_page=" + str(_PAGE)
             pulls = _items(self._get(canonical, pull_path),
                            lambda row: _pull(row, meta["id"])) if pulls_enabled else []
-            commits = self._get(canonical, "/commits?per_page=" + str(_PAGE), empty_repo=True)
-            return dict(repo=canonical, repo_id=str(meta["id"]), branch=branch,
+            path = "/commits?per_page=" + str(_PAGE) + ("&sha=" + head if head else "")
+            commits = _items(self._get(canonical, path, empty_repo=True), _commit)
+            if head and (not commits or commits[0]["sha"] != head):
+                raise Conflict("分支提交与当前列表不一致，请重新同步。")
+            return dict(repo=canonical, repo_id=str(meta["id"]), branch=default, commit_branch=selected,
                         language=_text(meta.get("language") or "", 50),
-                        pulls_enabled=pulls_enabled, pulls=pulls, commits=_items(commits, _commit))
+                        pulls_enabled=pulls_enabled, pulls=pulls, commits=commits)
         except (KeyError, TypeError, AttributeError, ValueError, OverflowError) as exc:
             raise GitHubError() from exc
 

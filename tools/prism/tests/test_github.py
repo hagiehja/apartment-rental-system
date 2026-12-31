@@ -79,6 +79,34 @@ class GitHubClientTests(unittest.TestCase):
         self.assertFalse(info["commits"])
         self.assertFalse(info["pulls"])
 
+    def test_branch_switch_pins_listing_to_verified_head(self):
+        named = "feature/订单&fix"
+        rows = [dict(name="main", commit={"sha": BASE}), dict(name=named, commit={"sha": SHA})]
+        meta = dict(META, has_pull_requests=False)
+        client = self.mock(response(rows), response(meta), response(rows), response([COMMIT]))
+        self.assertEqual(client.branches(REPO), {"main": BASE, named: SHA})
+        info = client.snapshot(REPO, branch=named)
+        self.assertEqual(info["branch"], "main")
+        self.assertEqual(info["commit_branch"], named)
+        self.assertEqual(info["commits"][0]["sha"], SHA)
+        paths = [x.args[1] for x in self.connection.request.call_args_list]
+        self.assertEqual(paths[0], "/repos/team/app/branches?per_page=100")
+        self.assertIn("sha=" + SHA, paths[-1])
+        self.assertNotIn("feature", str(paths))
+        for commits in ([], [dict(COMMIT, sha=BASE)]):
+            with self.assertRaises(Conflict):
+                self.mock(response(meta), response(rows), response(commits)).snapshot(REPO, branch=named)
+        with self.assertRaises(Conflict):
+            self.mock(response(meta), response(rows)).snapshot(REPO, branch="missing")
+
+    def test_branch_responses_are_bounded_unique_and_not_urls(self):
+        row = dict(name="topic/name", commit={"sha": SHA})
+        for data in ({}, [row, row], [dict(row, name="")], [dict(row, name="a\nb")],
+                     [dict(row, commit={"sha": "fake"})], [None], [row] * 101):
+            with self.subTest(data=str(data)[:45]), self.assertRaises(GitHubError):
+                self.mock(response(data)).branches(REPO)
+        self.assertEqual(self.mock(response([])).branches(REPO), {})
+
     def test_pull_requests_disabled_is_distinct_from_an_empty_open_list(self):
         client = self.mock(response(dict(META, has_pull_requests=False)), response([COMMIT]))
         info = client.snapshot(REPO)

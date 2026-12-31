@@ -86,9 +86,20 @@ class GitHubBinding:
             raise Conflict("已有绑定的 GitHub 仓库，如需更换请先解绑。")
         return self._save(self.client.snapshot(repo))
 
-    def sync(self, revision):
+    def branches(self, revision):
         cached = self._expect(revision)
-        info = self.client.snapshot(cached["repo"])
+        names = self.client.branches(cached["repo"])
+        self._expect(revision)
+        # Keep the default branch selectable even if it sorts beyond the first page.
+        return list(dict.fromkeys([cached["branch"], *names]))
+
+    def sync(self, revision, branch=None):
+        cached = self._expect(revision)
+        selected = branch if branch is not None else cached.get("commit_branch")
+        if branch is not None or (selected and selected != cached["branch"]):
+            info = self.client.snapshot(cached["repo"], branch=selected)
+        else:
+            info = self.client.snapshot(cached["repo"])
         if info["repo_id"] != cached["repo_id"]:
             raise Conflict("该地址对应的 GitHub 仓库已更换，请核对后重新绑定。")
         return self._save(info, revision)
@@ -120,6 +131,8 @@ class GitHubBinding:
         source = dict(provider="github", repo_id=cached["repo_id"], kind=kind, id=key, sha=item["sha"])
         if kind == "pull":
             source["base_sha"] = item["base_sha"]
+        else:
+            source["branch"] = cached.get("commit_branch", cached["branch"])
         diff = self.client.diff(cached["repo"], kind, item, files)
         if diff.total_files:
             source["total_files"] = diff.total_files

@@ -15,7 +15,9 @@ function changeLink(repo,kind,{id,sha},label) {
 export function githubSource({source,repo}) {
   if(source?.provider!=='github') return '';
   const label=source.kind==='pull'?'PR #'+source.id:'提交 '+String(source.sha).slice(0,8);
-  return changeLink(repo,source.kind,source,'GitHub · '+label);
+  const branch=source.kind==='commit'&&source.branch?
+    `<span class="commit-branch">${icon('branch',15)}<code title="${esc(source.branch)}">${esc(source.branch)}</code></span>`:'';
+  return branch+changeLink(repo,source.kind,source,'GitHub · '+label);
 }
 
 function bindPage() {
@@ -133,9 +135,11 @@ export function fileChoices(form,files,limit,showError) {
 export function githubPage(binding,kind,info) {
   if(!binding) return bindPage();
   const {repo,branch,synced_at,language,pulls,commits}=binding;
+  const selected=binding.commit_branch||branch;
   const rows=kind==='pull'?pulls:commits;
-  const emptyPulls=binding.pulls_enabled===false?'此仓库已关闭 PR 功能，可从默认分支选择提交。':
-    commits.length?'暂无开放 PR，下方为默认分支的最近提交。':'暂无开放 PR。';
+  const source=selected===branch?'默认分支':'所选分支';
+  const emptyPulls=binding.pulls_enabled===false?'此仓库已关闭 PR 功能，可从'+source+'选择提交。':
+    commits.length?'暂无开放 PR，下方为'+source+'的最近提交。':'暂无开放 PR。';
   const tab=(value,title,count)=>`<button data-action="github-tab" data-value="${value}" aria-pressed="${value===kind}"
     ${!count && value!==kind?'disabled':''}>${title}<span class="count">${count}</span></button>`;
   return `<header class="review-top github-top">
@@ -158,6 +162,10 @@ export function githubPage(binding,kind,info) {
     <div class="tab-bar">
       <div class="tabs" role="group" aria-label="变更类型">
         ${tab('pull','开放 PR',pulls.length)}${tab('commit','最近提交',commits.length)}
+      </div>
+      <div class="github-branch">
+        <span class="commit-branch">提交分支 <code title="${esc(selected)}">${esc(selected)}</code></span>
+        <button type="button" data-action="github-branches">${icon('branch',15)}切换分支</button>
       </div>
     </div>
     <p class="form-error" role="alert" hidden></p>

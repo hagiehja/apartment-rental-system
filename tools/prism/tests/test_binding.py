@@ -58,6 +58,35 @@ class BindingTests(unittest.TestCase):
             self.github.sync(self.rev)
         self.assertIsNone(self.github.current())
 
+    def test_branch_listing_rechecks_binding_and_preserves_scope_on_error(self):
+        def fetch(repo):
+            self.github.unbind(self.rev)
+            return {"main": SHA}
+        self.client.branches.side_effect = fetch
+        with self.assertRaises(Conflict):
+            self.github.branches(self.rev)
+        self.assertIsNone(self.github.current())
+
+    def test_explicit_old_default_is_not_silently_replaced_after_rename(self):
+        def updated(repo, branch=None):
+            if branch == "main":
+                raise Conflict("原默认分支已经删除")
+            return dict(snapshot(), branch="trunk", commit_branch=branch or "trunk")
+
+        self.client.snapshot.side_effect = updated
+        with self.assertRaises(Conflict):
+            self.github.sync(self.rev, branch="main")
+        self.assertEqual(self.github.current(), self.bound)
+        self.assertEqual(self.github.sync(self.rev)["commit_branch"], "trunk")
+
+    def test_explicit_old_default_is_preserved_when_both_branches_still_exist(self):
+        def updated(repo, branch=None):
+            return dict(snapshot(), branch="trunk", commit_branch=branch or "trunk")
+
+        self.client.snapshot.side_effect = updated
+        selected = self.github.sync(self.rev, branch="main")
+        self.assertEqual((selected["branch"],selected["commit_branch"]), ("trunk","main"))
+
     def test_import_rechecks_current_binding_when_recording_the_task(self):
         def fetch(repo, kind, item, files=None):
             self.github.unbind(self.rev)

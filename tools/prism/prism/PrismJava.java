@@ -37,8 +37,9 @@ public final class PrismJava {
                     result = parse(compiler, index, code, prefix);
                     if (result != null) break;
                 }
-            } catch (IOException | RuntimeException | StackOverflowError ignored) {
-                // Malformed or excessively nested input must not expose diagnostics.
+            } catch (IOException | RuntimeException | StackOverflowError failure) {
+                // Report an isolated parser failure without exposing source or diagnostics.
+                result = index + "\tERROR";
             }
             System.out.println(result == null ? index + "\tSKIP" : result);
         }

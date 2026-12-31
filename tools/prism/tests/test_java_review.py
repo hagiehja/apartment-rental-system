@@ -22,6 +22,18 @@ SINGLE = "--- a/A.java\n+++ b/A.java\n@@ -10 +10 @@\n-    work();\n+" + LINE + "
 
 
 class JavaReviewTests(unittest.TestCase):
+    def test_helper_failure_is_local_to_one_fragment_and_not_an_empty_catch(self):
+        other = SINGLE.replace("A.java","B.java")
+        response = ("0\tERROR\n1\tOK\n1\tREL005\t1\t%d\t1\n" % COL).encode()
+        with patch("prism.java_review._invoke", return_value=response):
+            run = Runtime().run(make_spec(SINGLE + other))
+        self.assertEqual(run.status, "completed")
+        self.assertEqual([f["path"] for f in run.state["findings"]], ["B.java"])
+        first, second = run.state["coverage"]
+        self.assertIn("解析器异常", " ".join(first["details"]))
+        self.assertNotIn("解析器异常", " ".join(second["details"]))
+        self.assertNotIn("检查执行端的 JDK", " ".join(run.state["warnings"]))
+
     def test_literal_string_comparison_and_finally_return_are_bound_to_new_tokens(self):
         text = ['if (state != "READY") { work(); }', 'try { store(); } finally { return; }']
         diff = ("--- a/Order.java\n+++ b/Order.java\n@@ -50 +50,2 @@\n-    previous();\n" +
