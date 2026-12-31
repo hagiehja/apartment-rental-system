@@ -30,6 +30,8 @@
 
 完成的新报告包含按路径匹配的 `coverage` 数组。`change` 可为 added、modified、deleted、renamed、copied、binary 或 metadata。`status` 可为 checked、partial 或 skipped，分别表示列出的专项检查已执行、范围受限或未执行内容检查。`checks` 和 `details` 记录检查项、数量与限制。旧报告缺少 coverage 时不追填未经执行的结果。删除侧证据以 `evidence.side=old` 标识，行号指向原文件。其他证据默认使用变更后行号。报告中的 `diff` 为完整输入，可能含环境配置原值。
 
+对于检查过新增代码的 Python 文件，`coverage[].python_hunks` 分别记录整段成功解析的 `full`、排除边缘旧上下文后恢复解析的 `recovered` 和未能解析的 `failed` 数量。三者之和为该文件含新增行的片段数。后两项任一非零时，该文件标为 `partial`。该字段缺失时不能推断解析数量。报告中的行、列仍以原始新文件为准。
+
 - GET /api/state 返回 {runs:[RunSummary], version:"v1", mode:"offline" 或 "model", storage:"sqlite" 或 "postgres", rules:{规则ID:"标题"}, tenant:"local", demo:{title,repo,diff}}。任务按最近在前排列。GET /api/runs?limit=50&offset=0 返回 {runs:[RunSummary],total:int}。
 - 状态还包含 `github`（null 或仅含 repo 的对象）、`java_demo`（格式同 demo）和 `java_available`。后者只表示当前主机可定位 Java 工具和解析器，实际执行取决于工作进程的 JDK 与解析结果。
 - Java 规则 `REL005` 至 `REL008` 的证据包含 `kind=ast`、`node`、`end_line` 和 `detail`。对应节点为 CatchTree、BinaryTree 或 ReturnTree。未命中也有范围提醒。
@@ -48,7 +50,7 @@ Run 包含以上全部字段，加以下字段。trace 可做按顺序播放、�
 ```json
 {
   "diff":"...", "error":"", "warnings":[], "files":[{"path":"app.py","added":20,"removed":5}],
-  "coverage":[{"path":"app.py","change":"modified","status":"checked","checks":["合并冲突标记","Python 新增代码语法树与可靠性规则"],"details":["新增 20 行，成功解析 1 / 1 个含新增行的片段。"]}],
+  "coverage":[{"path":"app.py","change":"modified","status":"checked","checks":["合并冲突标记","Python 新增代码语法树与可靠性规则"],"details":["新增 20 行，整段解析 1 / 1 个含新增行的片段。"],"python_hunks":{"full":1,"recovered":0,"failed":0}}],
   "roles":["security","reliability"],"steps":9,"rounds":0,"max_steps":80,"timeout":30,"token_budget":4096,
   "findings":[{"id":"f1","rule":"rule.id","title":"标题","role":"security","severity":"high","path":"app.py","line":8,"snippet":"...","confidence":0.95,"evidence":{"kind":"ast","detail":"证据说明"},"fix":"修复建议","test":"测试建议","gates":{"format":true,"evidence":true,"confidence":true,"release":true}}],
   "rejected":[{"rule":"rule.id","reason":"证据不足"}],

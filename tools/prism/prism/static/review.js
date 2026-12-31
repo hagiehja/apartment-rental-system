@@ -72,6 +72,24 @@ function rejected(run) {
     ${run.rejected.map(row=>`<p><code>${esc(row.rule)}</code><br>${esc(row.reason)}</p>`).join('')}</details>`;
 }
 
+function pythonCoverage(items) {
+  const counts={full:0,recovered:0,failed:0};
+  for(const {python_hunks:hunks} of items) {
+    if(!hunks) continue;
+    for(const key of Object.keys(counts)) {
+      if(Number.isSafeInteger(hunks[key]) && hunks[key]>0) counts[key]+=hunks[key];
+    }
+  }
+  const {full,recovered,failed}=counts;
+  if(!recovered && !failed) return '';
+  return `<div class="python-coverage">
+    <strong>Python · 共 ${full+recovered+failed} 个片段</strong>
+    <span>整段解析 ${full}</span>
+    <span class="${recovered?'medium':''}" title="只排除两端不完整的旧上下文，保留全部新增行">恢复解析 ${recovered}</span>
+    <span class="${failed?'medium':''}">未解析 ${failed}</span>
+  </div>`;
+}
+
 function coveragePanel(run) {
   const items=run.coverage;
   if(!items?.length || run.status!=='completed') return '';
@@ -86,6 +104,7 @@ function coveragePanel(run) {
     <summary>${icon('right',15)}<strong>检查范围</strong>
       ${Object.entries(statuses).map(([key,label])=>`<span class="${statusColor[key]}">${label} ${items.filter(item=>item.status===key).length}</span>`).join('')}
     </summary>
+    ${pythonCoverage(items)}
     ${items.length>6?`<div class="coverage-filter">
       <div class="search">${icon('search')}<input type="search" aria-label="筛选检查路径" placeholder="按文件路径筛选"></div>
       <select aria-label="覆盖状态"><option value="">全部状态</option>

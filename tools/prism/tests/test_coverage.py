@@ -31,6 +31,116 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(run.status, "completed", run.state.get("error"))
         return run.state
 
+    def test_recover_visible_def_with_both_boundaries_and_keep_original_offsets(self):
+        diff = ("--- a/queue.py\n+++ b/queue.py\n@@ -40,4 +40,6 @@\n"
+                "         except ValueError:\n             return None\n \n"
+                "+    def 记录(self, items=[]):\n+        return items\n"
+                "     def later(self):\n")
+        parsed = analysis.parse_diff(diff)
+        raw = json.dumps(parsed)
+        state = self.review(diff)
+        finding, = state["findings"]
+        self.assertEqual((finding["rule"], finding["line"], finding["column"]),
+                         ("REL002", 43, finding["snippet"].index("[") + 1))
+        self.assertTrue(all(finding["gates"].values()))
+        self.assertIn("上下文", finding["evidence"]["detail"])
+        self.assertIn("保留全部新增行", " ".join(state["warnings"]))
+        entry, = state["coverage"]
+        self.assertEqual(entry["status"], "partial")
+        self.assertIn("恢复解析 1", "".join(entry["details"]))
+        self.assertEqual(entry["python_hunks"], {"full": 0, "recovered": 1, "failed": 0})
+        self.assertEqual(state["verdict"], "review")
+        self.assertTrue(analysis.critique(parsed, finding, {})["passed"])
+        self.assertEqual(json.dumps(parsed), raw)
+        parsed["files"][0]["hunks"][0]["lines"][3] = "    def 记录(self, items=None):"
+        self.assertFalse(analysis.critique(parsed, finding, {})["passed"])
+
+    def test_context_only_def_is_never_reported_and_clipped_blocks_do_not_autofix(self):
+        diff = ("--- a/jobs.py\n+++ b/jobs.py\n@@ -61,3 +61,4 @@\n"
+                "         previous()\n     def jobs(self, items=[]):\n"
+                "+        requests.get(url)\n         return items\n"
+                "@@ -90,2 +91,3 @@\n     def safe(self):\n+        return True\n"
+                "     def next(self):\n")
+        state = self.review(diff)
+        self.assertEqual([(f["line"], f["rule"]) for f in state["findings"]], [(63, "REL001")])
+        self.assertFalse(state["repair"]["verified"])
+        self.assertFalse(state["repair"]["patch"])
+        self.assertIn("恢复解析 2", "".join(state["coverage"][0]["details"]))
+
+    def test_recovered_safe_change_still_requires_review(self):
+        state = self.review("--- a/jobs.py\n+++ b/jobs.py\n@@ -12,2 +12,3 @@\n"
+                            "         finish()\n+    record()\n     if active:\n")
+        self.assertFalse(state["findings"])
+        self.assertEqual(state["verdict"], "review")
+        self.assertEqual(state["coverage"][0]["status"], "partial")
+        self.assertIn("恢复解析 1", "".join(state["coverage"][0]["details"]))
+        self.assertNotIn("未能生成语法树", "".join(state["warnings"]))
+
+    def test_never_drop_additions_or_assume_text_is_executable(self):
+        for body, old, new in (
+                ("         previous()\n+    def jobs(items=[]):\n+        return items\n+    if flag:\n", 1, 4),
+                ('         example = """\n+    def jobs(items=[]):\n+        return items\n', 1, 3),
+                ("         data = (\n+    def jobs(items=[]):\n+        return items\n", 1, 3),
+                ("         data = \\\n+    def jobs(items=[]):\n+        return items\n", 1, 3),
+                ("         previous()\n+    def jobs(items=[]):\n+        return items\n     broken = !\n", 2, 4),
+                ("         invalid =\n+    def jobs(items=[]):\n+        return items\n", 1, 3),
+                ("+    def jobs(items=[]):\n+        return items\n     if !:\n", 1, 3),
+                ("+    def jobs(items=[]):\n+        return items\n     else:\n         invalid = !\n", 2, 4),
+                ("         a()\n         b()\n         c()\n         d()\n+    def jobs(items=[]):\n"
+                 "+        return items\n", 4, 6)):
+            with self.subTest(body=body):
+                state = self.review("--- a/jobs.py\n+++ b/jobs.py\n@@ -23,{} +23,{} @@\n".format(old, new) + body)
+                self.assertFalse(state["findings"])
+                self.assertTrue(any("未能生成语法树" in w for w in state["warnings"]))
+                self.assertEqual(state["coverage"][0]["python_hunks"], {"full": 0, "recovered": 0, "failed": 1})
+
+    def test_trailing_comment_is_counted_against_context_budget_but_not_as_code(self):
+        state = self.review("--- a/file.py\n+++ b/file.py\n@@ -7,2 +7,4 @@\n"
+                            "+def save(items=[]):\n+    return items\n if active:\n     # old description\n")
+        self.assertEqual([(f["rule"], f["line"]) for f in state["findings"]], [("REL002", 7)])
+        self.assertEqual(state["coverage"][0]["python_hunks"]["recovered"], 1)
+
+    def test_recovery_does_not_infer_empty_handler_from_truncated_following_statement(self):
+        for comment, old in (("", 4), ("     # logging follows\n", 5)):
+            with self.subTest(comment=comment):
+                text = ("--- a/loader.py\n+++ b/loader.py\n@@ -50,{} +50,{} @@\n".format(old, old + 1) +
+                        " try:\n     load()\n except Exception:\n+    pass\n" + comment + "     if verbose:\n")
+                state = self.review(text)
+                self.assertFalse(state["findings"])
+                self.assertEqual(state["verdict"], "review")
+
+    def test_context_recovery_depends_on_end_of_file_for_both_review_passes(self):
+        parsed = analysis.parse_diff("--- a/jobs.py\n+++ b/jobs.py\n@@ -23 +23,2 @@\n"
+                                     "+requests.get(url)\n if verbose:\n")
+        candidate, = analysis.scan(parsed, "reliability", {})
+        finding = analysis.enrich(parsed, candidate, {})
+        self.assertTrue(analysis.critique(parsed, finding, {})["passed"])
+        parsed["files"][0]["hunks"][0]["no_newline"] = True
+        self.assertEqual(analysis.scan(parsed, "reliability", {}), [])
+        self.assertFalse(analysis.critique(parsed, finding, {})["passed"])
+
+    def test_recovered_assignment_shadows_request_name_until_explicit_reimport(self):
+        first = ("--- a/jobs.py\n+++ b/jobs.py\n@@ -10 +10,2 @@\n"
+                 "+requests = {}\n def calc():\n"
+                 "@@ -25 +26,2 @@\n def later(key):\n+    return requests.get(key)\n")
+        state = self.review(first)
+        self.assertEqual(state["findings"], [])
+        self.assertFalse(state["repair"]["verified"])
+        state = self.review(first + "@@ -36 +38,3 @@\n+import requests\n def fetch(url):\n"
+                            "+    return requests.get(url)\n")
+        self.assertEqual([(f["line"], f["rule"]) for f in state["findings"]], [(40, "REL001")])
+        self.assertFalse(state["repair"]["verified"])
+
+    def test_an_incomplete_file_does_not_prevent_verified_edits_in_other_files(self):
+        diff = ("--- a/broken.py\n+++ b/broken.py\n@@ -10 +10,2 @@\n"
+                "+record()\n def calc():\n@@ -25 +26,2 @@\n def later(key):\n+    return requests.get(key)\n"
+                "--- a/complete.py\n+++ b/complete.py\n@@ -5 +5,2 @@\n def fetch(url):\n+    return requests.get(url)\n")
+        state = self.review(diff)
+        self.assertEqual(len(state["findings"]), 2)
+        self.assertTrue(state["repair"]["verified"])
+        self.assertIn("complete.py", state["repair"]["patch"])
+        self.assertNotIn("broken.py", state["repair"]["patch"])
+
     def test_tracks_both_sides_metadata_and_deleted_binary(self):
         text = ("--- a/a.txt\n+++ b/b.txt\n@@ -9,3 +11,3 @@\n ctx\n-one\n+two\n tail\n"
                 "diff --git a/old.pyc b/old.pyc\ndeleted file mode 100644\n"
@@ -146,6 +256,36 @@ class CoverageTests(unittest.TestCase):
         state = self.review(plus("good.py", "x = 1") + minus("legacy.py", "work()"))
         self.assertEqual(state["verdict"], "review")
         self.assertNotEqual(state["coverage"][1]["status"], "checked")
+
+    def test_separate_deletion_hunks_in_a_checked_file_need_review(self):
+        diff = ("diff --git a/order.py b/order.py\n--- a/order.py\n+++ b/order.py\n"
+                "@@ -1 +1 @@\n-version = 1\n+version = 2\n"
+                "@@ -20,3 +20,2 @@\n load()\n-validate()\n save()\n"
+                "@@ -40,2 +38,0 @@\n-confirm()\n-notify()\n")
+        state = self.review(diff)
+        self.assertEqual(state["verdict"], "review")
+        self.assertEqual(state["findings"], [])
+        entry, = state["coverage"]
+        self.assertEqual(entry["status"], "partial")
+        self.assertIn("删除范围", entry["checks"])
+        self.assertIn("2 个纯删除片段，共删除 3 行", " ".join(entry["details"]))
+        self.assertIn("原文件第 21 行", " ".join(entry["details"]))
+
+    def test_deletion_before_an_env_addition_never_exposes_removed_values(self):
+        diff = ("--- a/.env.example\n+++ b/.env.example\n@@ -1 +0,0 @@\n-KEY=hidden_old\n"
+                "@@ -20 +19,2 @@\n NAME=demo\n+PORT=8080\n")
+        state = self.review(diff)
+        self.assertEqual(state["verdict"], "review")
+        self.assertEqual(state["coverage"][0]["status"], "partial")
+        self.assertNotIn("hidden_old", json.dumps(state))
+
+    def test_normal_replacements_still_pass_and_deletions_do_not_override_a_block(self):
+        replacement = "--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+        self.assertEqual(self.review(replacement)["verdict"], "pass")
+        risky = replacement.replace("+x = 2", "+eval(data)") + "@@ -10 +9,0 @@\n-verify()\n"
+        state = self.review(risky)
+        self.assertEqual(state["verdict"], "block")
+        self.assertEqual(state["coverage"][0]["status"], "partial")
 
     def test_deleting_a_test_in_a_modified_file_uses_the_original_definition(self):
         diff = ("--- a/test_math.py\n+++ b/test_math.py\n@@ -10,4 +14,3 @@\n"

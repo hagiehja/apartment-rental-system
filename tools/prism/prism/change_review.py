@@ -165,7 +165,7 @@ def _deletion(file, additions, entry):
     return []
 
 
-def inspect(parsed, java_warnings=(), parsed_blocks=()):
+def inspect(parsed, java_warnings=(), parsed_blocks=None):
     """Return reviewable items and a per-file account of what the checks could establish."""
     findings, coverage = [], []
     additions = _added_tests(parsed) if any(f["removed"] and _TEST.search(f["path"])
@@ -197,12 +197,16 @@ def inspect(parsed, java_warnings=(), parsed_blocks=()):
         elif path.endswith(".py"):
             checks.append("Python 新增代码语法树与可靠性规则")
             blocks = [h for h in file["hunks"] if h["added"]]
-            parsed_count = sum((path, h["start"]) in parsed_blocks for h in blocks)
-            details.append("新增 {} 行，成功解析 {} / {} 个含新增行的片段。".format(
-                file["added"], parsed_count, len(blocks)))
-            if parsed_count == len(blocks):
+            results = [(parsed_blocks or {}).get((path, h["start"])) for h in blocks]
+            full, recovered = results.count("full"), results.count("recovered")
+            entry["python_hunks"] = dict(full=full, recovered=recovered, failed=len(blocks) - full - recovered)
+            details.append("新增 {} 行，整段解析 {} / {} 个含新增行的片段。".format(
+                file["added"], full, len(blocks)))
+            if recovered:
+                details.append("排除边缘旧上下文后，另恢复解析 {} 个片段，保留全部新增行。请对照完整文件复核。".format(recovered))
+            if full == len(blocks):
                 entry["status"] = "checked"
-            else:
+            elif full + recovered < len(blocks):
                 details.append("片段不完整、语法不兼容或过于复杂，请补充上下文后复核。")
             if file["removed"] and _TEST.search(path):
                 entry["status"] = "partial"
@@ -229,4 +233,12 @@ def inspect(parsed, java_warnings=(), parsed_blocks=()):
                     "在干净工作区重新运行相关测试，确认不依赖本地快照。"))
         else:
             details.append("核对了 {} 行新增文本的冲突标记，未覆盖该文件的业务逻辑。".format(file["added"]))
+        # A successful check of additions cannot cover a separate deletion-only hunk.
+        deleted_only = [h["deleted"] for h in file["hunks"] if h["deleted"] and not h["added"]]
+        if deleted_only:
+            first_line, _ = deleted_only[0][0]
+            entry["status"] = "partial"
+            checks.append("删除范围")
+            details.append("另有 {} 个纯删除片段，共删除 {} 行，首处位于原文件第 {} 行。请复核删除后的行为。".format(
+                len(deleted_only), sum(map(len, deleted_only)), first_line))
     return findings, coverage

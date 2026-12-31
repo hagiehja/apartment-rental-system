@@ -119,7 +119,7 @@ def repair(parsed: dict, findings: list, skills: dict) -> dict:
         expected[_location(hit)] += 1
         finding = hit.finding
         selected = chosen.get(finding["id"])
-        if not selected or finding["rule"] not in ("SEC002", "REL001"):
+        if hit.needs_context or not selected or finding["rule"] not in ("SEC002", "REL001"):
             continue
         if any(selected.get(k) != v for k, v in finding.items()):
             continue

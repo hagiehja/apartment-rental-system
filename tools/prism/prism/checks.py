@@ -85,6 +85,75 @@ def tree_for(block):
         return None
 
 
+def _edge_row(row, open_assignment=False):
+    """不把词法错误、悬空赋值或未配对的边界当作普通上下文。"""
+    last = None
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(row.strip()).readline):
+            if token.type == tokenize.ERRORTOKEN or token.string == "!":
+                return False
+            if token.type not in (tokenize.COMMENT, tokenize.ENDMARKER, tokenize.NL, tokenize.NEWLINE):
+                last = token.string
+    except tokenize.TokenError as exc:
+        return open_assignment and exc.args[0] == "EOF in multi-line statement"
+    except SyntaxError:
+        return False
+    return not open_assignment and last not in ("=", ".", ":=")
+
+
+def _context_prefix(lines, cut):
+    """只跨过旧代码明确退缩进的位置，不在括号或续行中间切开。"""
+    first = next((row for row in lines[cut:] if row.strip()), "")
+    margin = first[:len(first) - len(first.lstrip())]
+    removed = [row for row in lines[:cut] if row.strip()]
+    if not first or not removed or not all(row.startswith(margin + " ") for row in removed):
+        return False
+    return all(_edge_row(row) and not re.match(r"(?:from|import)\b|\w+\s*(?:=|:\s*\w)", row.lstrip())
+               for row in removed)
+
+
+def _context_suffix(lines, stop):
+    """只排除末尾无主体的语句头、孤立分支或尚未闭合的赋值。"""
+    tail = [row.strip() for row in lines[stop:] if row.strip() and not row.lstrip().startswith("#")]
+    if not tail:
+        return False
+    if re.match(r"(?:except|finally|else|elif)\b.*:\s*(?:#.*)?$", tail[0]):
+        return all(_edge_row(row) for row in tail)
+    if len(tail) != 1:
+        return False
+    if re.match(r"(?:async\s+)?(?:def|class|if|try|for|while|with|match|case)\b.*:\s*(?:#.*)?$", tail[0]):
+        return _edge_row(tail[0])
+    if re.match(r"\w+\s*=\s*[\[({]", tail[0]):
+        return _edge_row(tail[0], open_assignment=True)
+    return False
+
+
+def review_tree(block):
+    """整段优先。仅对短片段尝试去掉两端各至多三行上下文，绝不删新增行。"""
+    tree = tree_for(block)
+    lines, added = block["lines"], block["added"]
+    if tree is not None or not added or len(lines) > 160 or sum(map(len, lines)) > 16384:
+        return tree, block
+    if any('"""' in row or "'''" in row or row.endswith("\\") or "\t" in row for row in lines):
+        return None, block
+    start = block["start"]
+    left = [0]
+    right = [len(lines)]
+    if start > 1:
+        left += [n for n in range(1, min(3, min(added) - start) + 1) if _context_prefix(lines, n)]
+    if not block.get("no_newline"):
+        right += [n for n in range(max(len(lines) - 3, max(added) - start + 1), len(lines))
+                  if _context_suffix(lines, n)]
+    # 多种切法可用时保留最多的原文。裁剪视图与原始差异分开，行号始终按新文件计。
+    pairs = sorted(((i, j) for i in left for j in right if i or j < len(lines)), key=lambda ij: ij[0] - ij[1])
+    for i, j in pairs:
+        view = dict(block, lines=lines[i:j], start=start + i)
+        tree = tree_for(view)
+        if tree is not None:
+            return tree, view
+    return None, block
+
+
 def _literal_only(call):
     if len(call.args) != 1 or call.keywords:
         return False
@@ -131,6 +200,7 @@ class Hit:
     block: dict
     node: ast.AST
     deferred: bool = False
+    needs_context: bool = False
 
 
 class Inspector(ast.NodeVisitor):
@@ -142,14 +212,24 @@ class Inspector(ast.NodeVisitor):
         self.in_async = False
         self.hits = []
 
-    def inspect(self, block):
-        tree = tree_for(block)
+    def inspect(self, original):
+        tree, block = review_tree(original)
+        self.partial = block is not original
         if tree is not None:
             self.block = block
             self.source_lines = textwrap.dedent("\n".join(block["lines"])).split("\n")
             self.added = set(block["added"])
             self.start = block["start"] - 1
+            aliases = self.aliases
+            if self.partial:
+                self.aliases = aliases.copy()
             self.visit(tree)
+            if self.partial:
+                # 不从局部视图推断后续导入，但不能忘记已观察到的同名变量或别名变化。
+                for key, value in self.aliases.items():
+                    if value != aliases.get(key, key):
+                        aliases[key] = ""
+            self.aliases = aliases
         return tree is not None
 
     def resolve(self, node):
@@ -169,6 +249,8 @@ class Inspector(ast.NodeVisitor):
         key = "{}:{}:{}:{}:{}".format(self.path, line, col, rule, snippet)
         security = rule.startswith("SEC")
         fix, test = GUIDANCE[rule]
+        if self.partial:
+            detail += " 已排除边缘不完整的旧上下文，请对照完整文件复核。"
         if len(calls) > 1:
             test = "分别模拟 {} 抛出异常，确认调用方能识别失败且有诊断信息。".format("、".join(calls))
         self.hits.append(Hit({
@@ -243,6 +325,10 @@ class Inspector(ast.NodeVisitor):
             if name not in ("Exception", "BaseException", "裸 except"):
                 continue
             if len(handler.body) == 1 and isinstance(handler.body[0], ast.Pass):
+                # 裁剪后的最后一行可能只是异常处理的开头，不能据此断言仅有 pass。
+                if self.partial and not any(row.strip() and not row.lstrip().startswith("#")
+                                            for row in self.block["lines"][handler.end_lineno:]):
+                    continue
                 calls = []
                 for statement in node.body if self.detailed else ():
                     for child in ast.walk(statement):
@@ -284,9 +370,13 @@ def inspect_changes(parsed, skills, detailed=True, parsed_blocks=None):
         if not file["path"].endswith(".py") or not file["added"] or config_review.supports(file["path"]):
             continue
         inspector = Inspector(file["path"], skills, detailed)
+        needs_context = False
         for block in file["hunks"]:
             if block["lines"]:
                 valid = inspector.inspect(block)
+                needs_context |= not valid or inspector.partial
                 if valid and block["added"] and parsed_blocks is not None:
-                    parsed_blocks.add((file["path"], block["start"]))
-        yield from inspector.hits
+                    parsed_blocks[(file["path"], block["start"])] = "recovered" if inspector.partial else "full"
+        for hit in inspector.hits:
+            hit.needs_context = needs_context
+            yield hit

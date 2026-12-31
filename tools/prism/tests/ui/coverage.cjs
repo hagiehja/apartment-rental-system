@@ -225,6 +225,17 @@ test('Git 二进制文件与普通差异混合时按解码后的路径定位删�
   assert.doesNotMatch(await workspace.locator('pre').innerText(),/cache\//);
 });
 
+test('Python 片段汇总只统计本次有解析数据的变更，区分整段、恢复和失败',async t=>{
+  const coverage=[checked, {...partial,path:'one.py',python_hunks:{full:2,recovered:2,failed:0}},
+    {...partial,path:'two.py',python_hunks:{full:1,recovered:1,failed:1}}];
+  const {page}=await fixture(t,{roles:['reliability'],coverage});
+  const scope=page.locator('.coverage .python-coverage');
+  await scope.waitFor();
+  assert.match(await scope.innerText(),/Python.*7 个片段\s+整段解析 3\s+恢复解析 3\s+未解析 1/);
+  await page.setViewportSize({width:320,height:820});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+});
+
 test('大批量文件的提醒默认折叠，检查范围可按路径和覆盖状态交叉筛选',async t=>{
   const coverage=[checked,partial,skipped,...Array.from({length:41},(_,i)=>({...partial,path:'assets/img'+i+'.css'}))];
   const warnings=coverage.map(x=>x.path+' 需核对');

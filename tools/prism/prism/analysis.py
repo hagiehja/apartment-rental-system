@@ -6,7 +6,7 @@ from copy import deepcopy
 from threading import Lock
 
 from . import change_review, diffing, java_review
-from .checks import RULES as PYTHON_RULES, SKILLS, inspect_changes, tree_for
+from .checks import RULES as PYTHON_RULES, SKILLS, inspect_changes, review_tree
 from .repairs import repair
 
 
@@ -37,7 +37,7 @@ def _position(candidate):
 
 def _index(parsed, skills, blind=False):
     def build():
-        parsed_blocks = set()
+        parsed_blocks = {}
         result = {_position(h.finding): _Entry(h.finding, h.deferred)
                   for h in inspect_changes(parsed, skills, detailed=blind, parsed_blocks=parsed_blocks)}
         java, warnings = java_review.inspect(parsed)
@@ -53,7 +53,8 @@ def _index(parsed, skills, blind=False):
         return build()
     # 比较不可变行引用和策略快照，使调用方编辑源数据后旧证据立即失效。
     source = tuple((f["path"], f["added"], f["removed"], f["change"], f["binary"], tuple(
-        (b["start"], b["old_start"], tuple(b["lines"]), tuple(b["added"]), tuple(map(tuple, b["deleted"])))
+        (b["start"], b["old_start"], b.get("no_newline", False),
+         tuple(b["lines"]), tuple(b["added"]), tuple(map(tuple, b["deleted"])))
         for b in f["hunks"]
     )) for f in parsed["files"])
     flags = tuple(k for k, v in SKILLS.items() if k in skills.get(v["action"], ()))
@@ -74,10 +75,17 @@ def parse_diff(text: str) -> dict:
         if not file["path"].endswith(".py") or change_review.is_env(file["path"]):
             continue
         for block in file["hunks"]:
-            if block["added"] and tree_for(block) is None:
+            if not block["added"]:
+                continue
+            tree, view = review_tree(block)
+            if tree is None:
                 parsed["warnings"].append(
                     "{}:{} 片段不完整、语法不兼容或过于复杂，未能生成语法树，请人工核对。".format(
                         file["path"], block["start"]))
+            elif view is not block:
+                parsed["warnings"].append(
+                    "{}:{} 已排除边缘不完整的旧上下文，保留全部新增行解析第 {}–{} 行，请核对完整文件。".format(
+                        file["path"], block["start"], view["start"], view["start"] + len(view["lines"]) - 1))
     return _ParsedDiff(parsed)
 
 
