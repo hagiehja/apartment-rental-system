@@ -14,6 +14,11 @@ from prism.store import Store
 from prism.web import server
 
 
+CLIPPED = "--- a/jobs.py\n+++ b/jobs.py\n@@ -5,2 +5,2 @@\n-    items=None,\n+    items=[],\n ):\n"
+CONTEXT = ("def preexisting(values=[]):\n    return values\n# OUTSIDE_THE_DIFF\n"
+           "def save(\n    items=[],\n):\n    return items\n")
+
+
 class OfflineGitHub:
     def __init__(self):
         self.head = "a" * 40
@@ -49,6 +54,78 @@ class OfflineGitHub:
 
 
 class GitHubWebTests(unittest.TestCase):
+    def test_context_rejects_invalid_top_level_indent_and_accepts_utf8_bom(self):
+        self.github.diff = lambda *args: ImportedDiff(
+            "--- a/jobs.py\n+++ b/jobs.py\n@@ -2,2 +2,2 @@\n-        items=None,\n+        items=(),\n     ):\n")
+        with self.workbench():
+            task = self.review(self.bind(), "commit", self.github.commit)
+            endpoint = "/api/runs/" + task["id"] + "/context"
+            self.github.python_file = lambda *args: "    def save(\n        items=(),\n    ):\n        return items\n"
+            error = self.request(endpoint, {"files": ["jobs.py"]}, 400)
+            self.assertIn("jobs.py", error["error"])
+            self.github.python_file = lambda *args: "\ufeffdef save(\n        items=(),\n    ):\n        return items\n"
+            result = self.request(endpoint, {"files": ["jobs.py"]}, 201)
+            self.assertEqual(result["coverage"][0]["python_hunks"]["context"], 1)
+
+    def test_pinned_context_preserves_diff_only_reports_additions_and_survives_offline(self):
+        calls = []
+        self.github.diff = lambda *args: ImportedDiff(CLIPPED)
+        self.github.python_file = lambda *args: calls.append(args) or CONTEXT
+        with self.workbench() as app:
+            original = self.review(self.bind(), "pull", "17")
+            self.assertFalse(original["findings"])
+            self.assertEqual(original["context_paths"], ["jobs.py"])
+            path = "/api/runs/" + original["id"]
+            self.request(path + "/context", {"files": ["unknown.py"]}, 400)
+            self.request(path + "/context", {"files": ["jobs.py"], "sha": "0" * 40}, 400)
+            self.request(path + "/context", {"files": []}, 400)
+            self.request(path + "/context", code=404)
+            self.assertEqual(calls, [])
+            self.github.head = "f" * 40
+            result = self.request(path + "/context", {"files": ["jobs.py"]}, 201)
+            self.assertEqual(calls, [("org/name", "a" * 40, "jobs.py")])
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["diff"], CLIPPED)
+            self.assertEqual(result["source"]["context_files"], ["jobs.py"])
+            self.assertEqual(result["source"]["sha"], original["source"]["sha"])
+            self.assertFalse(result.get("context_paths"))
+            self.assertEqual(result["rerun_of"], original["id"])
+            self.assertEqual(self.request(path)["latest_rerun_id"], result["id"])
+            self.assertFalse(self.request(path)["findings"])
+            finding, = result["findings"]
+            self.assertEqual((finding["rule"], finding["line"], finding["column"]), ("REL002", 5, 11))
+            self.assertTrue(all(finding["gates"].values()))
+            self.assertEqual(result["coverage"][0]["python_hunks"]["context"], 1)
+            self.assertNotIn("OUTSIDE_THE_DIFF", json.dumps(result))
+            self.assertTrue(app.reproduce(result["id"])["matches"])
+        with self.workbench():
+            again = self.request("/api/runs/" + result["id"] + "/rerun", {}, 201)
+            self.assertEqual(again["findings"], result["findings"])
+            self.assertEqual(again["source"], result["source"])
+            self.assertEqual(len(calls), 1)
+
+    def test_context_mismatch_or_binding_change_never_overwrites_last_review(self):
+        self.github.diff = lambda *args: ImportedDiff(CLIPPED)
+        with self.workbench() as app:
+            binding = self.bind()
+            original = self.review(binding, "commit", self.github.commit)
+            url = "/api/runs/" + original["id"] + "/context"
+            for invalid in (CONTEXT.replace("items=[]", "items=None"), CONTEXT[:12],
+                            CONTEXT + "?:bad\n", CONTEXT + "x" * 262145):
+                self.github.python_file = lambda *args: invalid
+                error = self.request(url, {"files": ["jobs.py"]}, 400)
+                self.assertIn("jobs.py", error["error"])
+                self.assertEqual(self.request("/api/github")["binding"]["commits"][0]["run_id"], original["id"])
+                self.assertEqual(self.request("/api/runs")["total"], 1)
+            def unbind(*args):
+                app.github.unbind(binding["revision"])
+                return CONTEXT
+            self.github.python_file = unbind
+            self.request(url, {"files": ["jobs.py"]}, 409)
+            self.assertFalse(self.request("/api/runs/" + original["id"]).get("context_paths"))
+            self.request(url, {"files": ["jobs.py"]}, 409)
+            self.assertEqual(self.request("/api/runs")["total"], 1)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import http.client
 import io
 import json
@@ -17,7 +19,7 @@ REPO = "team/app"
 META = {"full_name": REPO, "id": 1234, "private": False, "language": "Java", "default_branch": "main"}
 PR = {"title": "修订说明", "number": 3, "state": "open", "updated_at": DATE,
       "user": {"login": "reviewer"}, "head": {"sha": SHA},
-      "base": {"sha": BASE, "repo": META}, "changed_files": 1}
+      "base": {"sha": BASE, "repo": META}, "changed_files": 1, "additions": 1, "deletions": 1}
 COMMIT = {"sha": SHA, "author": None, "commit": {"message": "更新 docs\n\n不可见正文",
           "committer": {"date": DATE}, "author": {"name": "Jane", "date": DATE}}}
 DIFF = b"diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n"
@@ -31,6 +33,30 @@ def response(body, status=200, headers=None):
 
 
 class GitHubClientTests(unittest.TestCase):
+    def test_python_context_uses_the_pinned_commit_and_encoded_original_path(self):
+        path = "src/任务 #1.py"
+        raw = "def load():\r\n    return 3\r\n".encode("utf-8")
+        blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+        item = dict(type="file", path=path, size=len(raw), sha=blob, encoding="base64",
+                    content=base64.encodebytes(raw).decode(), download_url="https://unused.test/ignore")
+        client = self.mock(response(item))
+        self.assertEqual(client.python_file(REPO, SHA, path), raw.decode())
+        self.assertEqual(self.connection.request.call_args[0][:2],
+                         ("GET", "/repos/team/app/contents/src/%E4%BB%BB%E5%8A%A1%20%231.py?ref=" + SHA))
+        self.factory.assert_called_once_with("api.github.com", timeout=12)
+        for change in (dict(sha="f" * 40), dict(size=len(raw) + 1), dict(path="other.py"),
+                       dict(content="!!"), dict(type="symlink"), dict(encoding="none"),
+                       dict(size=262145), dict(submodule_git_url="https://unused.test")):
+            with self.subTest(change=change), self.assertRaises(GitHubError):
+                self.mock(response(dict(item, **change))).python_file(REPO, SHA, path)
+
+    def test_invalid_context_paths_and_unpinned_references_never_request_content(self):
+        for sha, path in [(SHA, "../a.py"), (SHA, "foo.env"), (SHA, ".env.test.py"), ("main", "a.py")]:
+            client = self.mock()
+            with self.subTest(path=path), self.assertRaises((ValueError, GitHubError)):
+                client.python_file(REPO, sha, path)
+            self.factory.assert_not_called()
+
     def mock(self, *replies):
         self.factory = Mock()
         self.connection = self.factory.return_value
@@ -158,6 +184,50 @@ class GitHubClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.mock(response(truncated), response(DIFF), response(truncated)).diff(REPO, "pull", item)
 
+    def test_pull_rejects_a_missing_complete_hunk_even_when_file_count_matches(self):
+        item = dict(id="3", sha=SHA, base_sha=BASE)
+        for field, tail in (("additions", b"@@ -10,0 +11 @@\n+check()\n"),
+                            ("deletions", b"@@ -10 +9,0 @@\n-check()\n")):
+            meta = dict(PR, **{field: 2})
+            full = DIFF + tail
+            client = self.mock(response(meta), response(full), response(meta))
+            self.assertEqual(client.diff(REPO, "pull", item).text, full.decode())
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "行数"):
+                self.mock(response(meta), response(DIFF), response(meta)).diff(REPO, "pull", item)
+
+    def test_pull_totals_apply_to_the_download_before_file_selection(self):
+        item = dict(id="3", sha=SHA, base_sha=BASE)
+        other = DIFF.replace(b"x.py", b"other.py").replace(b"+b\n", b"+\xff\n")
+        meta = dict(PR, changed_files=2, additions=2, deletions=2)
+        client = self.mock(response(meta), response(DIFF + other), response(meta))
+        selected = client.diff(REPO, "pull", item, ["x.py"])
+        self.assertEqual((selected.text, selected.total_files), (DIFF.decode(), 2))
+        incomplete = dict(meta, additions=3)
+        with self.assertRaisesRegex(ValueError, "行数"):
+            self.mock(response(incomplete), response(DIFF + other), response(incomplete)).diff(
+                REPO, "pull", item, ["x.py"])
+
+    def test_pull_counts_content_but_not_headers_or_binary_metadata(self):
+        item = dict(id="3", sha=SHA, base_sha=BASE)
+        text = DIFF.replace(b"-a\n+b\n", b"--- before\n+++ after\n\\ No newline at end of file\n")
+        binary = b"diff --git a/image.png b/image.png\nBinary files a/image.png and b/image.png differ\n"
+        rename = b"diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\n"
+        meta = dict(PR, changed_files=3)
+        raw = text + binary + rename
+        client = self.mock(response(meta), response(raw), response(meta))
+        self.assertEqual(client.diff(REPO, "pull", item).text, raw.decode())
+
+    def test_pull_manifest_rejects_changing_or_invalid_line_totals(self):
+        item = dict(id="3", sha=SHA, base_sha=BASE)
+        for first, last in ((PR, dict(PR, deletions=2)), (dict(PR, additions=2), PR)):
+            with self.assertRaisesRegex(ValueError, "行数"):
+                self.mock(response(first), response(DIFF), response(last)).files(REPO, "pull", item)
+        for field in ("additions", "deletions"):
+            for value in (None, True, -1, "1"):
+                bad = dict(PR, **{field: value})
+                with self.subTest(field=field, value=value), self.assertRaises(GitHubError):
+                    self.mock(response(bad), response(DIFF), response(bad)).files(REPO, "pull", item)
+
     def test_replaced_repository_cannot_borrow_pull_identity(self):
         changed = dict(PR, base=dict(PR["base"], repo=dict(META, id=5678)))
         client = self.mock(response(META), response([changed]), response([]))
@@ -240,7 +310,7 @@ class GitHubClientTests(unittest.TestCase):
 
     def test_large_pr_selection_is_pinned_like_a_full_review(self):
         item = {"id": "3", "sha": SHA, "base_sha": BASE}
-        big = dict(PR, changed_files=129)
+        big = dict(PR, changed_files=129, additions=129, deletions=129)
         content = b"".join(DIFF.replace(b"x.py", ("part%d.py" % i).encode()) for i in range(129))
         client = self.mock(response(big), response(content), response(big))
         loaded = client.diff(REPO, "pull", item, ["part3.py"])
@@ -257,7 +327,7 @@ class GitHubClientTests(unittest.TestCase):
         if tracemalloc.is_tracing():
             self.skipTest("保留调用方的内存跟踪状态")
         item = dict(id="3", sha=SHA, base_sha=BASE)
-        meta = dict(PR, changed_files=2)
+        meta = dict(PR, changed_files=2, additions=2, deletions=2)
         large = DIFF.replace(b"x.py", b"big.txt").replace(b"+b\n", b"+" + b"x" * (4 * MAX_BYTES) + b"\n")
         raw = large + DIFF
         client = GitHubClient()

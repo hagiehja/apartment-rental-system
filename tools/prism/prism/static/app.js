@@ -341,6 +341,20 @@ function showImport() {
     }
   };
 }
+function showContext() {
+  const {id,source,context_paths:paths}=view.run;
+  if(pendingReruns.has(id)) return notify('当前报告正在复审，请稍候。');
+  if(!paths?.length || source?.provider!=='github') return;
+  modal('补全 Python 上下文',`
+    <p>从 GitHub 读取提交 <code>${esc(source.sha.slice(0,8))}</code> 下勾选的公开文件，核对原始差异后生成新报告。只检查本次新增行。</p>
+    <div class="github-options context-files" role="group" aria-label="待补全文件">
+      ${paths.map((path,i)=>`<label><input type="checkbox" name="files" value="${esc(path)}" ${i<8?'checked':''}>
+        <code>${esc(path)}</code></label>`).join('')}
+    </div>
+    <small>每次最多 8 个文件，每个不超过 256 KiB，每份报告合计不超过 1 MiB。完整源码保存在本地供离线复审，补全的文件不生成自动补丁。</small>
+    <input type="hidden" name="id" value="${esc(id)}">`,'context','读取并复审');
+}
+
 function showFeedback(kind) {
   const f=view.run.findings[view.selected];
   const options=Object.entries(info.rules).map(([id,title])=>`<option value="${esc(id)}">${esc(title)} · ${esc(id)}</option>`).join('');
@@ -364,6 +378,12 @@ function importPayload(fields) {
   return data;
 }
 async function submitForm(key,fields,ticket) {
+  if(key==='context') {
+    const files=fields.getAll('files'),id=fields.get('id');
+    if(files.length<1 || files.length>8) throw new Error('请选择 1 到 8 个文件。');
+    if(id!==view?.run.id || pendingReruns.has(id)) throw new Error('报告已变化或正在复审。');
+    return requestRerun(id,ticket,'context',{files});
+  }
   if(key==='github-branches') {
     const {binding}=await postGithub('sync',{revision:fields.get('revision'),branch:fields.get('branch')});
     if(ticket!==serial) return;
@@ -428,7 +448,7 @@ dialog.addEventListener('submit',async event=>{
   busy=true;
   formError('');
   inputs.forEach(el=>{el.disabled=true;});
-  submit.innerHTML=icon('loader')+(task==='evolve'?'评测中…':['create','github-files'].includes(task)?'审查中…':'提交中…');
+  submit.innerHTML=icon('loader')+(task==='evolve'?'评测中…':['create','github-files','context'].includes(task)?'审查中…':'提交中…');
   try {await submitForm(task,fields,serial);}
   catch(error) {if(form.isConnected && dialog.open) formError(error.message);}
   finally {
@@ -526,18 +546,26 @@ async function copy(value) {
 async function rerun(_,button) {
   const {id}=view.run, ticket=serial;
   if(pendingReruns.has(id)) return;
-  pendingReruns.add(id);
   view.rerunning=button.disabled=true;
   button.innerHTML=icon('loader')+'复审中…';
   try {
-    const result=await api('runs/'+encodeURIComponent(id)+'/rerun',{});
-    if(ticket===serial) location.hash='review/'+encodeURIComponent(result.id);
-    else if(view?.run.id===id) {
+    await requestRerun(id,ticket,'rerun',{});
+  } catch(error) {
+    if(view?.run.id===id) notify(error.message);
+  }
+}
+
+async function requestRerun(id,ticket,operation,payload) {
+  pendingReruns.add(id);
+  try {
+    const result=await api('runs/'+encodeURIComponent(id)+'/'+operation,payload);
+    if(ticket===serial) {
+      if(operation==='context') dialog.close();
+      location.hash='review/'+encodeURIComponent(result.id);
+    } else if(view?.run.id===id) {
       view.run.latest_rerun_id=result.id;
       main.innerHTML=reviewPage(view);
     }
-  } catch(error) {
-    if(view?.run.id===id) notify(error.message);
   } finally {
     pendingReruns.delete(id);
     if(view?.run.id===id) {
@@ -615,7 +643,7 @@ Object.assign(actions,{
   evolve:()=>showPolicyDialog('evolve'),rollback:()=>showPolicyDialog('rollback'),
   evaluate:(_,button)=>runAction('evaluate',button),
   resume:(_,button)=>runAction('resume',button),
-  rerun,
+  rerun,context:showContext,
 });
 connection.onclick=()=>modal('运行环境',`<dl>
   <dt>审查模式</dt><dd>${info.mode==='model'?'模型模式':'本地离线'}</dd>

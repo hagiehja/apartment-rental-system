@@ -137,9 +137,11 @@ details[open]>summary>svg:first-child:not(:only-child),.version[open] summary>sv
 .empty~.coverage {border-top:1px solid var(--line)}
 .empty:has(~.coverage) {padding:30px 20px;gap:9px}
 .coverage ul {list-style:none;margin:0;padding:0;max-height:50vh;overflow:auto}
-.python-coverage {display:flex;flex-wrap:wrap;gap:5px 16px;padding:11px 20px;border-top:1px solid var(--faint);color:var(--muted);font-variant-numeric:tabular-nums}
+.python-coverage {display:flex;align-items:center;flex-wrap:wrap;gap:5px 16px;padding:11px 20px;border-top:1px solid var(--faint);color:var(--muted);font-variant-numeric:tabular-nums}
 .python-coverage strong {color:var(--ink)}
 .python-coverage span {white-space:nowrap}
+.python-coverage .text-button {margin-left:auto;min-height:26px}
+.context-files code {overflow-wrap:anywhere}
 .coverage-filter {display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--faint)}
 .coverage-filter .search {flex:1 1 185px;min-width:0}
 .coverage-filter .search input {width:100%}

@@ -4,7 +4,7 @@ import hashlib
 import re
 
 from . import config_review, java_review
-from .checks import tree_for
+from .checks import context_block, tree_for
 
 
 RULES = {
@@ -99,7 +99,8 @@ def _added_tests(parsed):
     names = set()
     for file in parsed["files"]:
         if file["added"] and _TEST.search(file["path"]) and not is_env(file["path"]):
-            for block in file["hunks"]:
+            blocks = [context_block(file)] if "python_source" in file else file["hunks"]
+            for block in blocks:
                 tree = tree_for(block)
                 added = set(block["added"])
                 if tree:
@@ -199,14 +200,20 @@ def inspect(parsed, java_warnings=(), parsed_blocks=None):
             blocks = [h for h in file["hunks"] if h["added"]]
             results = [(parsed_blocks or {}).get((path, h["start"])) for h in blocks]
             full, recovered = results.count("full"), results.count("recovered")
-            entry["python_hunks"] = dict(full=full, recovered=recovered, failed=len(blocks) - full - recovered)
-            details.append("新增 {} 行，整段解析 {} / {} 个含新增行的片段。".format(
-                file["added"], full, len(blocks)))
+            context = results.count("context")
+            entry["python_hunks"] = dict(full=full, recovered=recovered, failed=results.count(None))
+            if context:
+                entry["python_hunks"]["context"] = context
+                details.append("已对照完整文件解析 {} 个片段，仅检查原差异的 {} 行新增代码。该文件不生成自动补丁。".format(
+                    context, file["added"]))
+            else:
+                details.append("新增 {} 行，整段解析 {} / {} 个含新增行的片段。".format(
+                    file["added"], full, len(blocks)))
             if recovered:
                 details.append("排除边缘旧上下文后，另恢复解析 {} 个片段，保留全部新增行。请对照完整文件复核。".format(recovered))
-            if full == len(blocks):
+            if full + context == len(blocks):
                 entry["status"] = "checked"
-            elif full + recovered < len(blocks):
+            elif entry["python_hunks"]["failed"]:
                 details.append("片段不完整、语法不兼容或过于复杂，请补充上下文后复核。")
             if file["removed"] and _TEST.search(path):
                 entry["status"] = "partial"

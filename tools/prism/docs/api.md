@@ -4,7 +4,7 @@
 
 ## 公开 GitHub 仓库
 
-浏览器只访问同源服务，仓库地址由后端校验。外部访问仅限匿名 HTTPS GET 到 GitHub REST API。每个租户保存一个仓库快照。只有绑定、同步、请求分支或文件列表和导入审查需要联网。所有写入都在本地数据库完成。
+浏览器只访问同源服务，仓库地址由后端校验。外部访问仅限匿名 HTTPS GET 到 GitHub REST API。每个租户保存一个仓库快照。绑定、同步、请求分支或文件列表、导入审查和主动补全上下文需要联网。所有写入都在本地数据库完成。
 
 | 方法及路径 | 输入和结果 |
 | --- | --- |
@@ -30,7 +30,11 @@
 
 完成的新报告包含按路径匹配的 `coverage` 数组。`change` 可为 added、modified、deleted、renamed、copied、binary 或 metadata。`status` 可为 checked、partial 或 skipped，分别表示列出的专项检查已执行、范围受限或未执行内容检查。`checks` 和 `details` 记录检查项、数量与限制。旧报告缺少 coverage 时不追填未经执行的结果。删除侧证据以 `evidence.side=old` 标识，行号指向原文件。其他证据默认使用变更后行号。报告中的 `diff` 为完整输入，可能含环境配置原值。
 
-对于检查过新增代码的 Python 文件，`coverage[].python_hunks` 分别记录整段成功解析的 `full`、排除边缘旧上下文后恢复解析的 `recovered` 和未能解析的 `failed` 数量。三者之和为该文件含新增行的片段数。后两项任一非零时，该文件标为 `partial`。该字段缺失时不能推断解析数量。报告中的行、列仍以原始新文件为准。
+对于检查过新增代码的 Python 文件，`coverage[].python_hunks` 记录整段成功解析的 `full`、按完整文件解析的 `context`（可缺省，默认 0）、排除边缘旧上下文后恢复解析的 `recovered` 和未能解析的 `failed` 数量。四项之和为该文件含新增行的片段数。后两项任一非零时，该文件标为 `partial`。缺少 `python_hunks` 时不能推断解析数量。行、列以原始新文件为准。
+
+可补全的 GitHub 报告会包含 `context_paths` 路径列表。`POST /api/runs/{id}/context` 接收 `{"files":["src/tasks.py"]}`，路径必须来自该报告，不能重复。每次限 1 到 8 个文件。服务按报告的原始提交 SHA 从 [GitHub Contents API](https://docs.github.com/en/rest/repos/contents#get-repository-content) 读取对应文件，检查文件标识、大小、原差异内容和行号，保留原始缩进解析完整文件。单文件不超过 256 KiB，包含已有补全内容在内合计不超过 1 MiB。不会接收自填地址、提交号、源码或令牌。
+
+成功返回 201，新报告的 `source.context_files` 列出累计补全文件，`rerun_of` 指向原报告。补全源码只保存到任务输入，下载报告保留原差异及证据。后续普通复审可离线复用。失败时整批不创建新记录。路径或内容不匹配返回 400，仓库解绑或读取期间快照改变返回 409。PR 导入还会在选择文件前核对完整差异的文件数、增删行数和下载前后版本。
 
 - GET /api/state 返回 {runs:[RunSummary], version:"v1", mode:"offline" 或 "model", storage:"sqlite" 或 "postgres", rules:{规则ID:"标题"}, tenant:"local", demo:{title,repo,diff}}。任务按最近在前排列。GET /api/runs?limit=50&offset=0 返回 {runs:[RunSummary],total:int}。
 - 状态还包含 `github`（null 或仅含 repo 的对象）、`java_demo`（格式同 demo）和 `java_available`。后者只表示当前主机可定位 Java 工具和解析器，实际执行取决于工作进程的 JDK 与解析结果。

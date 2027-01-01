@@ -26,6 +26,15 @@ CONFIG = ("--- a/.gitignore\n+++ b/.gitignore\n@@ -20,2 +20,3 @@\n # local\n cac
 
 
 class CoverageTests(unittest.TestCase):
+    def test_full_context_uses_both_review_roles_without_adding_old_lines_to_model_input(self):
+        diff = "--- a/tasks.py\n+++ b/tasks.py\n@@ -4 +4 @@\n-    work()\n+    sleep_alias(2)\n"
+        source = "import time as clock\nfrom time import sleep as sleep_alias\nasync def run():\n    sleep_alias(2)\n"
+        parsed = analysis.parse_diff(diff, {"tasks.py": source})
+        self.assertEqual(analysis.roles(parsed), ["security", "reliability"])
+        self.assertNotIn("from time", analysis.risk_context(parsed, 512))
+        self.assertNotIn("async def", analysis.risk_context(parsed, 512))
+        self.assertIn("sleep_alias(2)", analysis.risk_context(parsed, 512))
+
     def review(self, diff):
         run = Runtime().run(make_spec(diff))
         self.assertEqual(run.status, "completed", run.state.get("error"))

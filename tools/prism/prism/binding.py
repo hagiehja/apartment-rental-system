@@ -3,7 +3,7 @@ import json
 from uuid import uuid4
 
 from .database import Conflict, encode, stamp
-from .github import GitHubClient, repository
+from .github import CONTEXT_LIMIT, GitHubClient, GitHubError, repository, validate_selection
 
 
 _STALE = "绑定或同步版本已变化，请刷新 GitHub 页面后重试。"
@@ -125,6 +125,29 @@ class GitHubBinding:
         files = self.client.files(cached["repo"], kind, item)
         self._expect(revision)
         return files
+
+    def python_sources(self, revision, source, paths, existing):
+        """已授权的路径由报告确定。整个下载过程不持有数据库锁。"""
+        validate_selection(paths)
+        if len(paths) > 8:
+            raise ValueError("每次最多补全 8 个文件。")
+        cached = self._expect(revision)
+        if source["repo_id"] != cached["repo_id"]:
+            raise Conflict(_STALE)
+        result = dict(existing)
+        total = sum(len(text.encode("utf-8")) for text in result.values())
+        for path in paths:
+            try:
+                text = self.client.python_file(cached["repo"], source["sha"], path)
+            except GitHubError as exc:
+                raise GitHubError("{} 读取失败。{}".format(path, exc), exc.status) from exc
+            size = len(text.encode("utf-8"))
+            total += size
+            if not 0 < size <= CONTEXT_LIMIT or total > 1024 * 1024:
+                raise ValueError("{} 超出读取限制。每个文件限 256 KiB，每份报告合计限 1 MiB。".format(path))
+            result[path] = text
+            self._expect(revision)
+        return result
 
     def prepare(self, revision, kind, key, files=None):
         cached, item = self._selection(revision, kind, key)

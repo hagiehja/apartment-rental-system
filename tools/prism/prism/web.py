@@ -14,7 +14,7 @@ from .github import GitHubError, validate_selection
 
 STATIC = Path(__file__).resolve().parent / "static"
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}
-RUN = re.compile(r"/api/runs/([a-f0-9]{32})(?:/(report|patch|resume|rerun))?")
+RUN = re.compile(r"/api/runs/([a-f0-9]{32})(?:/(report|patch|resume|rerun|context))?")
 MAX_REQUEST = 6 * 1024 * 1024 + 8192  # JSON can escape one character as six ASCII bytes.
 
 
@@ -153,7 +153,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/evolution":
             return self._send(200, app.evolution())
         match = RUN.fullmatch(path)
-        if match and match[2] not in ("resume", "rerun"):
+        if match and match[2] not in ("resume", "rerun", "context"):
             task = app.get(match[1])
             if match[2] == "report":
                 return self._send(200, task, filename="prism-" + match[1] + ".json")
@@ -205,13 +205,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, app.feedback(body))
         if path == "/api/evolve" and not set(body) - {"train"}:
             return self._send(200, app.evolve(body.get("train", False)))
+        match = RUN.fullmatch(path)
+        if match and match[2] == "context":
+            if set(body) != {"files"}:
+                raise ValueError("请选择要补全的文件。")
+            validate_selection(body["files"])
+            return self._send(201, app.rerun(match[1], context_files=body["files"]))
         if body:
             raise ValueError("该操作不接受这些参数。")
         if path == "/api/evaluate":
             return self._send(200, app.evaluate())
         if path == "/api/rollback":
             return self._send(200, app.rollback())
-        match = RUN.fullmatch(path)
         if match and match[2] == "resume":
             return self._send(200, app.resume(match[1]))
         if match and match[2] == "rerun":

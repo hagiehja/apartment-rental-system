@@ -37,6 +37,7 @@ export function reviewPage(state) {
         <span>${icon('clock')}${esc(elapsed(run.duration_ms))}</span>
         <span>${icon('branch')}策略 ${esc(run.version)}</span>
         ${githubSource(run)}
+        ${run.source?.context_files?.length?`<span>${icon('file',15)}已补全 ${run.source.context_files.length} 个 Python 文件</span>`:''}
         ${run.rerun_of?`<a class="github-link" href="#review/${encodeURIComponent(run.rerun_of)}">${icon('history',15)}查看原报告</a>`:''}
         ${run.latest_rerun_id?`<a class="github-link" href="#review/${encodeURIComponent(run.latest_rerun_id)}">${icon('right',15)}查看最新复审</a>`:''}
       </div>
@@ -72,21 +73,24 @@ function rejected(run) {
     ${run.rejected.map(row=>`<p><code>${esc(row.rule)}</code><br>${esc(row.reason)}</p>`).join('')}</details>`;
 }
 
-function pythonCoverage(items) {
-  const counts={full:0,recovered:0,failed:0};
-  for(const {python_hunks:hunks} of items) {
+function pythonCoverage(run) {
+  const counts={full:0,recovered:0,failed:0,context:0};
+  for(const {python_hunks:hunks} of run.coverage) {
     if(!hunks) continue;
     for(const key of Object.keys(counts)) {
       if(Number.isSafeInteger(hunks[key]) && hunks[key]>0) counts[key]+=hunks[key];
     }
   }
-  const {full,recovered,failed}=counts;
-  if(!recovered && !failed) return '';
+  const {full,recovered,failed,context}=counts;
+  if(!recovered && !failed && !context) return '';
   return `<div class="python-coverage">
-    <strong>Python · 共 ${full+recovered+failed} 个片段</strong>
+    <strong>Python · 共 ${full+recovered+failed+context} 个片段</strong>
     <span>整段解析 ${full}</span>
+    ${context?`<span class="success">全文解析 ${context}</span>`:''}
     <span class="${recovered?'medium':''}" title="只排除两端不完整的旧上下文，保留全部新增行">恢复解析 ${recovered}</span>
     <span class="${failed?'medium':''}">未解析 ${failed}</span>
+    ${run.source?.provider==='github' && run.context_paths?.length?
+      `<button class="text-button" data-action="context">${icon('file',15)}补全上下文</button>`:''}
   </div>`;
 }
 
@@ -104,7 +108,7 @@ function coveragePanel(run) {
     <summary>${icon('right',15)}<strong>检查范围</strong>
       ${Object.entries(statuses).map(([key,label])=>`<span class="${statusColor[key]}">${label} ${items.filter(item=>item.status===key).length}</span>`).join('')}
     </summary>
-    ${pythonCoverage(items)}
+    ${pythonCoverage(run)}
     ${items.length>6?`<div class="coverage-filter">
       <div class="search">${icon('search')}<input type="search" aria-label="筛选检查路径" placeholder="按文件路径筛选"></div>
       <select aria-label="覆盖状态"><option value="">全部状态</option>

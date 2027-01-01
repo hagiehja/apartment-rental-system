@@ -6,7 +6,7 @@ from copy import deepcopy
 from threading import Lock
 
 from . import change_review, diffing, java_review
-from .checks import RULES as PYTHON_RULES, SKILLS, inspect_changes, review_tree
+from .checks import RULES as PYTHON_RULES, SKILLS, context_block, inspect_changes, review_tree, tree_for
 from .repairs import repair
 
 
@@ -52,7 +52,7 @@ def _index(parsed, skills, blind=False):
     if not isinstance(parsed, _ParsedDiff):
         return build()
     # 比较不可变行引用和策略快照，使调用方编辑源数据后旧证据立即失效。
-    source = tuple((f["path"], f["added"], f["removed"], f["change"], f["binary"], tuple(
+    source = tuple((f["path"], f["added"], f["removed"], f["change"], f["binary"], f.get("python_source"), tuple(
         (b["start"], b["old_start"], b.get("no_newline", False),
          tuple(b["lines"]), tuple(b["added"]), tuple(map(tuple, b["deleted"])))
         for b in f["hunks"]
@@ -66,13 +66,19 @@ def _index(parsed, skills, blind=False):
         return saved[1]
 
 
-def parse_diff(text: str) -> dict:
+def parse_diff(text: str, python_sources=None) -> dict:
     parsed = diffing.parse_diff(text)
+    sources = dict(python_sources or {})
     if any(f["added"] and f["path"].endswith(".java") and not change_review.is_env(f["path"])
            for f in parsed["files"]):
         parsed["warnings"].append(java_review.SCOPE)
     for file in parsed["files"]:
         if not file["path"].endswith(".py") or change_review.is_env(file["path"]):
+            continue
+        if file["path"] in sources and file["added"]:
+            file["python_source"] = sources.pop(file["path"])
+            if tree_for(context_block(file)) is None:
+                raise ValueError("无法解析 {}，原报告已保留。请检查语法版本与文件大小。".format(file["path"]))
             continue
         for block in file["hunks"]:
             if not block["added"]:
@@ -86,6 +92,8 @@ def parse_diff(text: str) -> dict:
                 parsed["warnings"].append(
                     "{}:{} 已排除边缘不完整的旧上下文，保留全部新增行解析第 {}–{} 行，请核对完整文件。".format(
                         file["path"], block["start"], view["start"], view["start"] + len(view["lines"]) - 1))
+    if sources:
+        raise ValueError("补全文件必须在本次可审查的 Python 变更中。")
     return _ParsedDiff(parsed)
 
 
@@ -94,7 +102,9 @@ def roles(parsed: dict) -> list:
               and not change_review.is_env(f["path"])]
     if not python and not any(java_review.blocks(parsed)) and not change_review.needs_review(parsed):
         return []
-    if any(SECURITY_HINT.search(line) for f in python for h in f["hunks"] for line in h["lines"]):
+    # 补全文件可能在片段外定义别名。角色分派不需要把整份源码放入模型上下文。
+    if (any("python_source" in f for f in python)
+            or any(SECURITY_HINT.search(line) for f in python for h in f["hunks"] for line in h["lines"])):
         return ["security", "reliability"]
     return ["reliability"]
 

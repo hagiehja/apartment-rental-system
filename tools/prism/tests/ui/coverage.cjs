@@ -39,6 +39,10 @@ async function fixture(t,overrides={},onRerun) {
     }
     if(req.method()==='POST') {
       posts.push([p,req.postDataJSON()]);
+      if(p==='/api/runs/previous/context') {
+        if(onRerun && await onRerun(send,posts.length)) return;
+        return send({id:'context'});
+      }
       if(p==='/api/runs/previous/rerun') {
         if(onRerun && await onRerun(send,posts.length)) return;
         run.latest_rerun_id=rerun.id;
@@ -49,6 +53,8 @@ async function fixture(t,overrides={},onRerun) {
       if(p==='/api/runs') return send({runs:[run],total:1});
       if(p==='/api/runs/previous') return send(run);
       if(p==='/api/runs/again') return send(rerun);
+      if(p==='/api/runs/context') return send({...rerun,id:'context',source:{...run.source,context_files:['src/tasks.py']},
+        coverage:[{...checked,path:'src/tasks.py',python_hunks:{full:0,context:2,recovered:0,failed:0}}]});
     }
     errors.push(p);
     return send({error:p},404);
@@ -234,6 +240,54 @@ test('Python 片段汇总只统计本次有解析数据的变更，区分整段�
   assert.match(await scope.innerText(),/Python.*7 个片段\s+整段解析 3\s+恢复解析 3\s+未解析 1/);
   await page.setViewportSize({width:320,height:820});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+});
+
+test('补全上下文需先确认文件，失败保留选择，复审按原报告编号且不提交自填的来源',async t=>{
+  const source={provider:'github',kind:'commit',id:'c'.repeat(40),sha:'c'.repeat(40)};
+  const coverage=[{...partial,path:'src/tasks.py',python_hunks:{full:0,recovered:1,failed:1}}];
+  const context_paths=['src/tasks.py','long/'.repeat(16)+'lib.py'];
+  const {page,button,posts,link}=await fixture(t,{roles:['reliability'],source,coverage,context_paths},
+    async(send,n)=>{if(n===1){await send({error:'文件与原差异不匹配'},400);return true;}});
+  await button('补全上下文').click();
+  const dialog=page.getByRole('dialog');
+  assert.match(await dialog.innerText(),/cccccccc/);
+  assert.deepEqual(posts,[]);
+  const pick=dialog.getByRole('checkbox').last();
+  await pick.uncheck();
+  await page.setViewportSize({width:320,height:800});
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await button('读取并复审').click();
+  await dialog.getByText('文件与原差异不匹配').waitFor();
+  assert.equal(await pick.isChecked(),false);
+  await button('读取并复审').click();
+  await link('查看原报告').waitFor();
+  assert.deepEqual(posts,[1,2].map(()=>['/api/runs/previous/context',{files:['src/tasks.py']}]));
+  assert.equal(await button('补全上下文').count(),0);
+  assert.match(await page.locator('.python-coverage').innerText(),/全文解析 2/);
+  assert.equal(new URL(page.url()).hash,'#review/context');
+});
+
+test('补全请求期间离开再返回，迟到响应解除等待并显示新报告链接',async t=>{
+  const source={provider:'github',kind:'commit',id:'c'.repeat(40),sha:'c'.repeat(40)};
+  const coverage=[{...partial,path:'src/tasks.py',python_hunks:{full:0,recovered:1,failed:1}}];
+  let release,started;
+  const wait=new Promise(resolve=>release=resolve);
+  const posted=new Promise(resolve=>started=resolve);
+  const {page,button,link}=await fixture(t,{roles:['reliability'],source,coverage,context_paths:['src/tasks.py']},
+    async send=>{started();await wait;await send({id:'context'});return true;});
+  try {
+    await button('补全上下文').click();
+    await button('读取并复审').click();
+    await posted;
+    await page.evaluate(()=>{location.hash='history';});
+    await page.locator('nav a[href="#history"][aria-current="page"]').waitFor();
+    await page.evaluate(()=>{location.hash='review/previous';});
+    await button('复审中…').waitFor();
+  } finally {release();}
+  await button('重新审查').waitFor();
+  assert.equal(await button('重新审查').isEnabled(),true);
+  assert.equal(await link('查看最新复审').getAttribute('href'),'#review/context');
+  assert.equal(new URL(page.url()).hash,'#review/previous');
 });
 
 test('大批量文件的提醒默认折叠，检查范围可按路径和覆盖状态交叉筛选',async t=>{

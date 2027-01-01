@@ -1,12 +1,16 @@
 """Read-only, anonymous GitHub.com imports. Remote data never supplies a URL."""
+import base64
+import hashlib
 import http.client
 import json
 import re
 from datetime import datetime
 from typing import NamedTuple, Tuple
+from urllib.parse import quote
 
+from . import config_review
 from .database import Conflict
-from .diffing import MAX_BYTES, MAX_FILES, _git_paths, parse_diff
+from .diffing import MAX_BYTES, MAX_FILES, _git_paths, _path, parse_diff
 
 
 _REPO = re.compile(r"(?:https://github\.com/)?([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)/"
@@ -17,6 +21,7 @@ _BAD_REPLY = "GitHub 返回的仓库数据不完整，请重新同步。"
 _PAGE = 20
 _LARGE_LIMIT = 8 * MAX_BYTES
 _MAX_INDEX = 2000
+CONTEXT_LIMIT = 256 * 1024
 
 
 class GitHubError(RuntimeError):
@@ -63,6 +68,18 @@ def _file_ranges(raw):
         parts[name] = (start, end)
         start = end
     return parts
+
+
+def _line_counts(raw, parts):
+    """Count changed lines in the full PR, without decoding unselected files."""
+    added = removed = 0
+    for start, end in parts.values():
+        # Start at the first hunk so ---/+++ file headers and metadata don't count.
+        hunk = raw.find(b"\n@@ ", start, end)
+        if hunk >= 0:
+            added += raw.count(b"\n+", hunk, end)
+            removed += raw.count(b"\n-", hunk, end)
+    return added, removed
 
 
 def _legacy_text(chunk):
@@ -217,6 +234,26 @@ class GitHubClient:
         except (ValueError, RecursionError) as exc:
             raise GitHubError() from exc
 
+    def python_file(self, repo, sha, path):
+        """只按原始提交读取单个普通文件，不跟随响应中的下载地址。"""
+        if (not isinstance(path, str) or not path.endswith(".py") or config_review.supports(path)
+                or _path(path) != path):
+            raise ValueError("只能补全原差异中的 Python 源文件。")
+        data = self._get(repo, "/contents/" + quote(path, safe="/") + "?ref=" + _sha(sha))
+        if (not isinstance(data, dict) or data.get("type") != "file" or data.get("path") != path
+                or data.get("submodule_git_url") or data.get("target") or data.get("encoding") != "base64"
+                or type(data.get("size")) is not int or not 0 < data["size"] <= CONTEXT_LIMIT
+                or not isinstance(data.get("content"), str) or len(data["content"]) > 2 * CONTEXT_LIMIT):
+            raise GitHubError("无法读取不超过 256 KiB 的普通 Python 源文件，请核对选择。")
+        try:
+            raw = base64.b64decode(data["content"].replace("\n", "").replace("\r", ""), validate=True)
+            blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+            if len(raw) != data["size"] or blob != _sha(data.get("sha")):
+                raise GitHubError("文件内容与 GitHub 返回的文件标识不符，请重试。")
+            return raw.decode("utf-8")
+        except (UnicodeError, ValueError) as exc:
+            raise GitHubError("GitHub 文件内容无效或不是 UTF-8 文本。") from exc
+
     def branches(self, repo):
         rows = self._get(repo, "/branches?per_page=100", empty_repo=True)
         if not isinstance(rows, list) or len(rows) > 100:
@@ -277,7 +314,8 @@ class GitHubClient:
             if "repo_id" in item and str(row["base"]["repo"]["id"]) != item["repo_id"]:
                 raise Conflict("PR 目标仓库发生变化，请核对后重新绑定。")
             count = row["changed_files"]
-            if type(count) is not int or count < 0:
+            totals = (row["additions"], row["deletions"])
+            if any(type(n) is not int or n < 0 for n in (count, *totals)):
                 raise GitHubError()
         except (TypeError, KeyError) as exc:
             raise GitHubError() from exc
@@ -285,7 +323,7 @@ class GitHubClient:
             raise ValueError("PR 超过 2000 个文件，请拆分后导入。")
         if count > MAX_FILES and not expanded:
             raise ValueError("PR 超过 128 个文件，请点击“选择文件”缩小本次审查范围。")
-        return count
+        return count, totals
 
     def _download(self, repo, kind, item, expanded):
         key = item.get("id")
@@ -294,15 +332,17 @@ class GitHubClient:
             path = "/commits/" + key
         elif kind == "pull" and isinstance(key, str) and _NUMBER.fullmatch(key):
             path = "/pulls/" + key
-            count = self._check_pull(repo, item, path, expanded)
+            count, totals = self._check_pull(repo, item, path, expanded)
         else:
             raise ValueError("请选择列表中的 PR 或提交。")
         raw = self._get(repo, path, as_diff=True, expanded=expanded)
         parts = _file_ranges(raw)
         if kind == "pull":
-            latest = self._check_pull(repo, item, path, expanded)
+            latest, latest_totals = self._check_pull(repo, item, path, expanded)
             if count != latest or len(parts) != count:
                 raise ValueError("PR 的文件数量与差异不一致，请同步后重试。")
+            if totals != latest_totals or _line_counts(raw, parts) != totals:
+                raise ValueError("PR 的新增或删除行数与差异不一致，请同步后重试。")
         return raw, parts
 
     def files(self, repo, kind, item):

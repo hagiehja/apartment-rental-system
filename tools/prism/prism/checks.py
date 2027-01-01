@@ -52,6 +52,13 @@ METHODS = {"get", "post", "put", "patch", "head", "delete", "options", "request"
 LOOPBACK = re.compile(r"https?://(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?(?:[/?#][^\s\\]*)?", re.I | re.ASCII)
 
 
+def _parse_source(block):
+    source = "\n".join(block["lines"])
+    if block.get("whole_file"):
+        return source[1:] if source.startswith("\ufeff") else source
+    return textwrap.dedent(source)
+
+
 def tree_for(block):
     """只解析完整可见的语法结构。边界缺失或过于复杂时显式报告未覆盖。"""
     lines = block["lines"]
@@ -59,7 +66,7 @@ def tree_for(block):
         return None
     if len(lines) > 10000 or any(len(line) > 8192 for line in lines):
         return None
-    source = textwrap.dedent("\n".join(lines))
+    source = _parse_source(block)
     if len(source) > 262144:
         return None
     try:
@@ -132,7 +139,7 @@ def review_tree(block):
     """整段优先。仅对短片段尝试去掉两端各至多三行上下文，绝不删新增行。"""
     tree = tree_for(block)
     lines, added = block["lines"], block["added"]
-    if tree is not None or not added or len(lines) > 160 or sum(map(len, lines)) > 16384:
+    if tree is not None or block.get("whole_file") or not added or len(lines) > 160 or sum(map(len, lines)) > 16384:
         return tree, block
     if any('"""' in row or "'''" in row or row.endswith("\\") or "\t" in row for row in lines):
         return None, block
@@ -152,6 +159,26 @@ def review_tree(block):
         if tree is not None:
             return tree, view
     return None, block
+
+
+def context_block(file):
+    """对照每一个原始新侧片段。语法树可读完整文件，证据锚点仍仅限原新增行。"""
+    text = file["python_source"].replace("\r\n", "\n")
+    lines = text.split("\n")
+    if text.endswith("\n"):
+        lines.pop()
+    if "\x00" in text or "\r" in text or not lines:
+        raise ValueError("{} 必须是有效的 UTF-8 源文件。".format(file["path"]))
+    added = []
+    for hunk in file["hunks"]:
+        start = hunk["start"] - 1
+        part = hunk["lines"]
+        end = start + len(part)
+        if part and (start < 0 or lines[start:end] != part or
+                     bool(hunk.get("no_newline")) != (end == len(lines) and not text.endswith("\n"))):
+            raise ValueError("{} 与原差异的内容或行号不一致，请核对原提交。".format(file["path"]))
+        added.extend(hunk["added"])
+    return dict(start=1, lines=lines, added=added, no_newline=not text.endswith("\n"), whole_file=True)
 
 
 def _literal_only(call):
@@ -189,7 +216,7 @@ def column(block, lineno, byte_offset, source_lines=None):
     """AST 列偏移按 UTF-8 字节计数，恢复原片段中的字符位置。"""
     original = block["lines"][lineno - 1]
     if source_lines is None:
-        source_lines = textwrap.dedent("\n".join(block["lines"])).split("\n")
+        source_lines = _parse_source(block).split("\n")
     source_line = source_lines[lineno - 1]
     return len(original) - len(source_line) + len(source_line.encode("utf-8")[:byte_offset].decode("utf-8"))
 
@@ -217,7 +244,7 @@ class Inspector(ast.NodeVisitor):
         self.partial = block is not original
         if tree is not None:
             self.block = block
-            self.source_lines = textwrap.dedent("\n".join(block["lines"])).split("\n")
+            self.source_lines = _parse_source(block).split("\n")
             self.added = set(block["added"])
             self.start = block["start"] - 1
             aliases = self.aliases
@@ -370,6 +397,18 @@ def inspect_changes(parsed, skills, detailed=True, parsed_blocks=None):
         if not file["path"].endswith(".py") or not file["added"] or config_review.supports(file["path"]):
             continue
         inspector = Inspector(file["path"], skills, detailed)
+        if "python_source" in file:
+            # 补充文件并不是原始差异，不能将其直接用作整段补丁。
+            if not inspector.inspect(context_block(file)) or inspector.partial:
+                raise ValueError("无法解析补全文件，请核对完整源码。")
+            if parsed_blocks is not None:
+                for block in file["hunks"]:
+                    if block["added"]:
+                        parsed_blocks[(file["path"], block["start"])] = "context"
+            for hit in inspector.hits:
+                hit.needs_context = True
+                yield hit
+            continue
         needs_context = False
         for block in file["hunks"]:
             if block["lines"]:

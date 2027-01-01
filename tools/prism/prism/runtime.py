@@ -68,7 +68,7 @@ class _Review:
         self.spec = spec
         self.skills = validate_skills(spec["skills"])
         self.state, self.loop, self.advisor = state, loop, advisor
-        self.parsed = analysis.parse_diff(spec["diff"])
+        self.parsed = analysis.parse_diff(spec["diff"], spec.get("python_sources"))
         self.risk = analysis.risk_context(self.parsed, spec["token_budget"])
         self.memories = memories
 

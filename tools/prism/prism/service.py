@@ -48,7 +48,16 @@ def _limits(data):
     return limits
 
 
-def _validate(data):
+def _context_paths(record):
+    spec = record["spec"]
+    if record["status"] != "completed" or spec.get("source", {}).get("provider") != "github":
+        return []
+    return [row["path"] for row in record["state"].get("coverage", [])
+            if row["path"] not in spec.get("python_sources", {})
+            and any(row.get("python_hunks", {}).get(k) for k in ("failed", "recovered"))]
+
+
+def _validate(data, python_sources=None):
     fields = {"repo", "title", "diff", "max_steps", "token_budget", "timeout"}
     if not isinstance(data, dict) or set(data) - fields or "diff" not in data:
         raise ValueError("请提供 Diff，且不要添加未授权的字段。")
@@ -57,7 +66,7 @@ def _validate(data):
         raise ValueError("标题必须是单行文本。")
     repo = _scope(data.get("repo", "local/project"), repo=True)
     # Validate syntax before committing a task, including when the worker is offline.
-    analysis.parse_diff(data["diff"])
+    analysis.parse_diff(data["diff"], python_sources)
     return dict(title=title, repo=repo, diff=data["diff"], **_limits(data))
 
 
@@ -86,7 +95,7 @@ class Service(Evolution):
         data, source = self.github.prepare(revision, kind, key, files)
         return self._start(data, source, revision)
 
-    def rerun(self, run_id):
+    def rerun(self, run_id, *, context_files=None):
         record = self.store.load(self.tenant, run_id, trace=False)
         if record["status"] != "completed":
             raise Conflict("仅已完成的审查可以重新审查。暂停或失败的任务请先恢复。")
@@ -98,14 +107,24 @@ class Service(Evolution):
         revision = None
         if binding and binding["repo_id"] == source["repo_id"]:
             revision = binding["revision"]
-        return self._start(data, source, revision, rerun_of=run_id)
+        sources = spec.get("python_sources", {})
+        if context_files is not None:
+            if not revision or source.get("provider") != "github":
+                raise Conflict("只能为当前绑定仓库的 GitHub 报告补全上下文。")
+            if not set(context_files).issubset(_context_paths(record)):
+                raise ValueError("只能选择本次报告中缺少上下文的 Python 文件。")
+            sources = self.github.python_sources(revision, source, context_files, sources)
+            source = dict(source, context_files=list(sources))
+        return self._start(data, source, revision, rerun_of=run_id, python_sources=sources)
 
-    def _start(self, data, source=None, revision=None, rerun_of=None):
-        checked = _validate(data)
+    def _start(self, data, source=None, revision=None, rerun_of=None, python_sources=None):
+        checked = _validate(data, python_sources)
         strategy = self.catalog.active(self.tenant)
         spec = make_spec(**checked, version=strategy["version"], skills=strategy["skills"])
         if source is not None:
             spec["source"] = source
+        if python_sources:
+            spec["python_sources"] = python_sources
         if rerun_of:
             spec["rerun_of"] = rerun_of
         run_id = self.store.create(self.tenant, spec, github_revision=revision)
@@ -129,6 +148,10 @@ class Service(Evolution):
                 result[key] = state[key]
         if "source" in spec:
             result["source"] = spec["source"]
+            paths = _context_paths(record)
+            binding = self.github.current() if paths else None
+            if binding and binding["repo_id"] == spec["source"]["repo_id"]:
+                result["context_paths"] = paths
         if "rerun_of" in spec:
             result["rerun_of"] = spec["rerun_of"]
         latest = self.store.latest_rerun(self.tenant, run_id)
